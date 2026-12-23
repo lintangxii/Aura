@@ -76,7 +76,48 @@ async function lightFromScene(id){
 let scene,camera,renderer,pivot,light,ambient,mixer,action,animations=[],s={},generation=0,t=0,prev=0,px=0,py=0,paused=false
 export const clips=()=>animations.map((a,i)=>a.name||'Clip '+(i+1))
 export function pointer(x,y){px=Math.max(-1,Math.min(1,x*2-1));py=Math.max(-1,Math.min(1,y*2-1))}
-export function pause(v){paused=v;if(video.hasAttribute('src')){if(v)video.pause();else video.play().catch(()=>{})}}
+let suspended=false,started=false,frameId=0,onFrame=null
+// CSS animated images keep repainting even without requestAnimationFrame.
+const still=document.createElement('canvas')
+still.hidden=true;sky.after(still)
+function syncAnimatedImage(){
+ const freeze=(suspended||paused)&&photo&&/\.(gif|webp|apng)$/i.test(s.bgName)
+ if(freeze&&still.hidden){
+ const scale=Math.min(1,2048/Math.max(photo.naturalWidth,photo.naturalHeight))
+ still.width=Math.max(1,Math.round(photo.naturalWidth*scale))
+ still.height=Math.max(1,Math.round(photo.naturalHeight*scale))
+ still.getContext('2d').drawImage(photo,0,0,still.width,still.height)
+ still.style.objectFit=s.fit;still.style.transform=sky.style.transform;still.style.filter=sky.style.filter
+ still.hidden=false;sky.style.backgroundImage='none'
+ }else if(!freeze&&!still.hidden){
+ still.hidden=true;still.width=still.height=1
+ if(photo)sky.style.backgroundImage='url('+photo.src+')'
+ }
+}
+function syncVideo(){
+ syncAnimatedImage()
+ if(!video.hasAttribute('src'))return
+ if(paused||suspended)video.pause()
+ else if(video.paused)video.play().catch(()=>{})
+}
+export function pause(v){paused=v;syncVideo()}
+export function suspend(v){
+ if(v===suspended)return
+ suspended=v
+ if(v){
+ cancelAnimationFrame(frameId);frameId=0
+ }else if(started){
+ prev=performance.now()
+ frameId=requestAnimationFrame(frame)
+ }
+ syncVideo()
+}
+export function start(callback){
+ onFrame=callback
+ if(started)return
+ started=true
+ if(!suspended)frameId=requestAnimationFrame(frame)
+}
 export function playClip(){
  if(!mixer)return
  mixer.stopAllAction()
@@ -119,15 +160,15 @@ export async function load(state){
  video.pause();video.removeAttribute('src');video.load();video.style.display='none'
  for(const [key,u] of urls)if(key!==s.bg){URL.revokeObjectURL(u);urls.delete(key)}
  layerImage?.close();layerImage=null;layer.hidden=true;signature=null;materials=[];match='#ffffff'
- photo=null;sky.style.cssText=''
+ photo=null;syncAnimatedImage();sky.style.cssText=''
  if(typeof s.bg==='number')sky.style.cssText=bg(s.bg)
  else{
  const u=await url(s.bg)
  if(id!==generation)return
  if(s.video){
  video.src=u;video.style.display='block';video.muted=true
- if(!paused)await video.play().catch(e=>{
- if(id!==generation||paused)return
+ if(!paused&&!suspended)await video.play().catch(e=>{
+ if(id!==generation||paused||suspended)return
  throw Error('Cannot play video: '+(video.error?.message||e.message))
  })
  }else{
@@ -135,7 +176,7 @@ export async function load(state){
  image.src=u
  await image.decode()
  if(id!==generation)return
- photo=image;sky.style.backgroundImage='url('+u+')'
+ photo=image;sky.style.backgroundImage='url('+u+')';syncAnimatedImage()
  }
  }
  if(id!==generation)return
@@ -187,8 +228,9 @@ function effects(w,h){
  ctx.ellipse(x,y,Math.max(.5,k*(rain?.6:1.9)),k*(rain?12:petal?5:2),rain?.17:t+i,0,Math.PI*2);ctx.fill()
  }
 }
-export function frame(now){
- requestAnimationFrame(frame)
+function frame(now){
+ if(suspended)return
+ frameId=requestAnimationFrame(frame)
  const w=stage.clientWidth,h=stage.clientHeight
  if(!w||!h||now-prev<1000/(s.fps||30)-1)return
  let dt=Math.min(.1,(now-prev)/1000);prev=now
@@ -200,7 +242,7 @@ export function frame(now){
  sky.style.backgroundPosition=((w-iw)/2-(s.bg%2)*iw)+'px '+((h-ih)*(s.bg===0?.07:.5)-Math.floor(s.bg/2)*ih)+'px'
  sky.dataset.crop=String(s.bg)
  }
- if(paused&&!resized&&location.search==='?wall')return
+ if(onFrame)onFrame(now)
  if(paused||scrub!==null)dt=0
  t+=dt*s.speed
  const hour=new Date().getHours()
@@ -251,6 +293,7 @@ export function frame(now){
  el('gl').style.filter=s.glow?'drop-shadow(0 0 '+s.glow+'px '+s.tint+')':'none'
  garments?.update(s,dt*s.speed,t)
  renderer.render(scene,camera)
+ if(window.auraFrames!==undefined)window.auraFrames++
  }
  effects(w,h)
 }

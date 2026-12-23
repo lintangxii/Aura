@@ -1,4 +1,4 @@
-﻿AURA   /   0.3.1   •   Windows x64 preview
+﻿AURA   /   0.3.2   •   Windows x64 preview
 
 Run Aura.exe from the extracted Aura folder. Keep the DLLs and ui folder with it.
 Requires .NET Framework 4.8, Edge WebView2 Runtime and WebGL 2 for 3D.
@@ -41,6 +41,10 @@ STUDIO
   tolerance to remove it. Transparent PNG files need no color removal.
 • Effects includes fog, snow, rain, storms, petals and fireflies. Choose
   24, 30 or 60 FPS and whether to pause under a fullscreen app.
+  Settings defaults to pausing eligible scenes on all displays. Choose
+  Pause covered display to keep other screens running. For windowed games,
+  turn on Gaming mode in the tray menu or Settings. This pauses all scenes
+  until you turn it off or exit Aura. Manually paused scenes stay paused.
 • Camera includes mouse parallax, a local time brightness cycle, a soft
   contact shadow, outline glow and light tint sampled when loading a scene.
 • Widgets are part of the wallpaper. Drag in Studio, then adjust size or
@@ -88,8 +92,9 @@ NEW IN 0.3
   with contrast and subject boundaries. Output is capped at 4096 px.
 • Widgets → Launcher → Choose local apps selects up to six .exe files.
   Drag the preview to move the dock. Apply and focus the desktop to see
-  native buttons. They hide when you focus another app. Buttons use fixed
-  sizes. Default apps are Notepad and Calculator. Choices are local at
+  native buttons. They hide when you focus another app. The dock skips
+  duplicates and missing files. If no valid apps remain, it falls back
+  to Notepad and Calculator. Choices are local at
   %LOCALAPPDATA%\AuraWall\launchers.txt and never exported.
 • Library → Submit locally stores a snapshot in Discover for local review.
   Open to inspect or Approve to list it. Unlist moves it back to review.
@@ -119,7 +124,10 @@ render loop and model/widget code. Run build.cmd in a writable development
 directory on Windows 11 with the .NET Framework compiler. If Windows blocks
 compilation under Documents, copy the folder to a temporary build directory.
 Aura.exe --check checks normal startup using a temporary profile.
-Aura.exe --test uses a separate profile. It runs 37 editor regression
+Aura.exe --test --gaming-test also simulates fullscreen and windowed play.
+See %TEMP%\AuraTestView\performance.txt for CPU and render frame counts
+and GPU measurements where available. This does not measure game FPS.
+Aura.exe --test uses a separate profile. It runs editor regression
 checks, including a silent MP4, image thumbnails, malformed package input,
 widget placement, timeline playback, search, favorites and preview state.
 The integration pass renders sample scenes, checks

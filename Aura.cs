@@ -11,7 +11,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
-class Aura : Form {
+partial class Aura : Form {
     [DllImport("user32.dll")] static extern IntPtr FindWindow(string c,string n);
     [DllImport("user32.dll")] static extern IntPtr FindWindowEx(IntPtr parent,IntPtr after,string c,string n);
     [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr w,int m,IntPtr a,IntPtr b,int flags,int timeout,out IntPtr result);
@@ -36,7 +36,8 @@ class Aura : Form {
         public DockBar dock;public int dockX,dockY;
         public WebView2 live;
         public Rectangle bounds;
-        public bool paused, sleeping, loading, audio, music, metrics, autoPause=true;
+        public bool paused, sleeping, loading, audio, music, metrics, pointer, autoPause=true;
+        public bool Awake {get{return !loading&&!paused&&!sleeping;}}
         public Point last;
     }
     Dictionary<int,Surface> surfaces=new Dictionary<int,Surface>();
@@ -65,7 +66,10 @@ class Aura : Form {
         for(int n=0;n<80&&op.Status==Windows.Foundation.AsyncStatus.Started;n++)await System.Threading.Tasks.Task.Delay(40);
         return op.GetResults();
     }
-    bool previewMetrics,gpuBusy;
+    bool previewMetrics,gpuBusy,previewSleeping,manualGame;
+    bool allDisplays=true,previewVisible=true;
+    bool PreviewAwake {get{return !previewSleeping&&previewVisible;}}
+    ToolStripMenuItem gameSwitch;
     string gpu="-";
     System.Diagnostics.InstanceDataCollection previous;
     void SampleGpu(){
@@ -83,18 +87,21 @@ class Aura : Form {
         }catch{gpu="-";}
     }
     async void Stats(object sender,EventArgs args){
+        bool stats=PreviewAwake&&previewMetrics||surfaces.Values.Any(a=>a.Awake&&a.metrics);
+        bool music=PreviewAwake&&previewMusic||surfaces.Values.Any(a=>a.Awake&&a.music);
+        if(!stats&&!music)return;
         long i,k,u; GetSystemTimes(out i,out k,out u);
         long total=k+u;
         long cpu=100-100*(i-idle0)/Math.Max(1,total-total0);idle0=i;total0=total;
         ulong[] mem=new ulong[8];mem[0]=64;GlobalMemoryStatusEx(mem);
-        if(!gpuBusy&&(previewMetrics||surfaces.Values.Any(a=>a.metrics&&!a.paused&&!a.sleeping))){
+        if(!gpuBusy&&stats){
             gpuBusy=true;
             await System.Threading.Tasks.Task.Run((Action)SampleGpu);gpuBusy=false;if(IsDisposed)return;
         }
         var info="stats "+Math.Max(0,Math.Min(100,cpu))+" "+(mem[0]>>32)+" "+gpu+" "+title;
-        Post(info);
-        foreach(var a in surfaces.Values)if(!a.loading&&!a.paused&&!a.sleeping)a.live.CoreWebView2.PostWebMessageAsString(info);
-        if(reading || !surfaces.Values.Any(a=>a.music)&&!previewMusic)return;
+        if(PreviewAwake&&(previewMetrics||previewMusic))Post(info);
+        foreach(var a in surfaces.Values)if(a.Awake&&(a.metrics||a.music))a.live.CoreWebView2.PostWebMessageAsString(info);
+        if(reading||!music)return;
         reading=true;
         try {
             if(spotify.Connected){await spotify.Update(null);title=spotify.Song;return;}
@@ -113,7 +120,7 @@ class Aura : Form {
         if(test||check){Environment.ExitCode=1;File.WriteAllText(Path.Combine(testPath,"error.txt"),s);Close();}
         else MessageBox.Show(this,s,"Aura");
     }
-    Aura(bool boot){startup=boot;
+    Aura(bool boot){startup=boot;benchmark=test&&Environment.GetCommandLineArgs().Contains("--gaming-test");
         Text="Aura"; BackColor=Color.FromArgb(16,17,27);
         StartPosition=FormStartPosition.CenterScreen;
         ClientSize=new Size(1440,880); MinimumSize=new Size(900,580);
@@ -130,6 +137,9 @@ class Aura : Form {
         if(!test){
             var menu=new ContextMenuStrip();
             menu.Items.Add("Open Aura",null,delegate{Restore();});
+            gameSwitch=new ToolStripMenuItem("Gaming mode (all displays)"){CheckOnClick=true};
+            gameSwitch.Click+=delegate{SetManualGame(gameSwitch.Checked);};
+            menu.Items.Add(gameSwitch);
             menu.Items.Add("Pause / resume",null,delegate{Toggle();});
             menu.Items.Add("Stop wallpaper",null,delegate{Stop();Restore();});
             menu.Items.Add("Exit Aura",null,delegate{Close();});
@@ -176,6 +186,7 @@ class Aura : Form {
                         await view.CoreWebView2.ExecuteScriptAsync("localStorage.pending1=localStorage.pending0");
                         await Apply();return;
                     }
+                    if(benchmark)await Benchmark();
                     if(surfaces.Count>1){
                         var primary=surfaces[0];primary.loading=false;primary.paused=true;Sync(primary);
                         if(surface.paused||primary.desk.Handle==surface.desk.Handle)throw new Exception("Displays not independent");
@@ -190,7 +201,7 @@ class Aura : Form {
                     using(var bar=new DockBar(Screen.PrimaryScreen.Bounds,40,50)){
                         if(bar.Controls.Count<1 || !Screen.PrimaryScreen.Bounds.Contains(bar.Bounds))throw new Exception("Dock layout failed");
                     }
-                    msg+=" dock-layout";
+                    TestDock();msg+=" dock-layout dock-click";
                     using(var stream=File.Create(Path.Combine(testPath,"studio.png")))await c.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,stream);
                     File.WriteAllText(Path.Combine(testPath,"pass.txt"),msg);await Apply();
                 }
@@ -198,6 +209,9 @@ class Aura : Form {
             }
             if(v==view){
                 if(msg.StartsWith("select ")){int j;if(int.TryParse(msg.Substring(7),out j)&&j>=0&&j<Screens.Length){selected=j;Status();}}
+                if(msg=="game on"||msg=="game off")SetManualGame(msg=="game on");
+                if(msg=="scope all"||msg=="scope covered"){allDisplays=msg=="scope all";CheckForeground();}
+                if(msg=="preview on"||msg=="preview off")previewVisible=msg=="preview on";
                 if(msg=="apply")await Apply();
                 if(msg=="stop")Remove(selected);
                 if(msg=="toggle"){Surface a;if(surfaces.TryGetValue(selected,out a)){a.paused=!a.paused;Sync(a);Status();}}
@@ -210,7 +224,7 @@ class Aura : Form {
                     }catch(Exception ex){Fail(ex.Message);}
                 }
                 if(msg=="ready"){
-                    Setup();
+                    Setup();Post(previewSleeping?"suspend":"wake");
                     if(check){
                         await System.Threading.Tasks.Task.Delay(1250);
                         var ui=await c.ExecuteScriptAsync("JSON.stringify([document.querySelector('h1').innerText,document.querySelectorAll('.tile').length,document.querySelector('.hero').innerText])");
@@ -245,8 +259,8 @@ class Aura : Form {
                     var coords=msg.Split(' ');int x,y;
                     if(coords.Length==3&&int.TryParse(coords[1],out x)&&int.TryParse(coords[2],out y))DockAt(surface,x,y);
                 }
-                if(msg.StartsWith("features ")){surface.audio=msg.Contains("audio");surface.music=msg.Contains("music");surface.metrics=msg.Contains("metrics");surface.autoPause=!msg.Contains("always");}
-                if(msg=="loaded"){surface.loading=false;Status();Sync(surface);}
+                if(msg.StartsWith("features ")){surface.audio=msg.Contains("audio");surface.music=msg.Contains("music");surface.metrics=msg.Contains("metrics");surface.pointer=msg.Contains("pointer");surface.autoPause=!msg.Contains("always");}
+                if(msg=="loaded"){surface.loading=false;CheckForeground();Status();Sync(surface);}
                 if(msg.StartsWith("fail")){Remove(surfaces.First(pair=>pair.Value==surface).Key);Fail(msg);}
             }
         };
@@ -268,8 +282,43 @@ class Aura : Form {
         Status();
     }
     void Stop(){foreach(int id in surfaces.Keys.ToArray())Remove(id);}
+    void SetManualGame(bool on){
+        manualGame=on;
+        if(gameSwitch!=null)gameSwitch.Checked=on;
+        Post(on?"game on":"game off");
+        CheckForeground();
+    }
+    void CheckForeground(){
+        IntPtr w=GetForegroundWindow();
+        bool desktop=w!=zero&&(w==FindWindow("Progman",null)||FindWindowEx(w,zero,"SHELLDLL_DefView",null)!=zero||
+            surfaces.Values.Any(a=>!a.loading&&a.desk.IsHandleCreated&&
+            (GetParent(a.desk.Handle)==w||a.dock!=null&&a.dock.IsHandleCreated&&a.dock.Handle==w)));
+        Rectangle? bounds=null;
+        RectangleEdges r;
+        if(test)bounds=simulatedGame;
+        else if(!desktop&&w!=zero&&w!=Handle&&GetWindowRect(w,out r))
+            bounds=Rectangle.FromLTRB(r.left,r.top,r.right,r.bottom);
+        bool fullscreen=bounds.HasValue&&Screen.AllScreens.Any(s=>bounds.Value.Contains(s.Bounds));
+        bool suspend=manualGame||fullscreen||(!test&&(!Visible||WindowState==FormWindowState.Minimized));
+        if(suspend!=previewSleeping){
+            previewSleeping=suspend;
+            Post(suspend?"suspend":"wake");
+        }
+        foreach(var a in surfaces.Values){
+            if(a.loading||a.desk.IsDisposed||!a.desk.IsHandleCreated)continue;
+            bool sleep=manualGame||a.autoPause&&fullscreen&&(allDisplays||bounds.Value.Contains(a.bounds));
+            if(sleep!=a.sleeping){a.sleeping=sleep;Sync(a);}
+            if(a.dock!=null){
+                bool show=desktop&&!fullscreen&&!test;
+                if(show&&!a.dock.Visible){a.dock.Show();a.dock.BringToFront();}
+                if(!show&&a.dock.Visible)a.dock.Hide();
+            }
+        }
+    }
     void Tick(object o,EventArgs e){
-        bool sample=previewAudio&&Visible||surfaces.Values.Any(a=>a.audio&&!a.paused&&!a.sleeping);
+        if(timer.Interval>=200||++ticks%5==0)CheckForeground();
+        bool sample=previewAudio&&PreviewAwake||surfaces.Values.Any(a=>a.audio&&a.Awake);
+        timer.Interval=sample||surfaces.Values.Any(a=>a.Awake&&a.pointer)?50:250;
         string level="level 0";
         if(sample){
             try{
@@ -277,29 +326,17 @@ class Aura : Form {
                 if(endpoint==null)endpoint=devices.GetDefaultAudioEndpoint(DataFlow.Render,Role.Multimedia);
                 level="level "+(int)(100*endpoint.AudioMeterInformation.MasterPeakValue);
             }catch{if(endpoint!=null)endpoint.Dispose();endpoint=null;}
-            if(previewAudio&&Visible)Post(level);
+            if(previewAudio&&PreviewAwake)Post(level);
         }
-        ticks++;
         foreach(var pair in surfaces.ToArray()){
             var a=pair.Value;var desk=a.desk;var live=a.live;
             if(a.loading)continue;
             if(desk.IsDisposed||!desk.IsHandleCreated||GetParent(desk.Handle)==zero){Remove(pair.Key);Restore();continue;}
             Rectangle b=a.bounds;
-            if(a.dock!=null && ticks%3==0){
-                IntPtr foreground=GetForegroundWindow();
-                bool desktop=foreground==FindWindow("Progman",null)||foreground==GetParent(desk.Handle)||FindWindowEx(foreground,zero,"SHELLDLL_DefView",null)!=zero||foreground==a.dock.Handle;
-                if(desktop&&!a.dock.Visible){a.dock.Show();a.dock.BringToFront();}
-                if(!desktop&&a.dock.Visible)a.dock.Hide();
-            }
-            if(ticks%15==0){
-                var w=GetForegroundWindow();RectangleEdges r;
-                bool full=a.autoPause&&w!=FindWindow("Progman",null)&&w!=GetParent(desk.Handle)&&FindWindowEx(w,zero,"SHELLDLL_DefView",null)==zero&&GetWindowRect(w,out r)&&r.left<=b.Left&&r.top<=b.Top&&r.right>=b.Right&&r.bottom>=b.Bottom;
-                if(full!=a.sleeping){a.sleeping=full;Sync(a);}
-            }
-            if(a.paused||a.sleeping)continue;
+            if(!a.Awake)continue;
             if(a.audio)live.CoreWebView2.PostWebMessageAsString(level);
             Point p;
-            if(GetCursorPos(out p)&&p!=a.last){
+            if(a.pointer&&GetCursorPos(out p)&&p!=a.last){
                 a.last=p;live.CoreWebView2.PostWebMessageAsString("pointer "+(p.X-b.X)+" "+(p.Y-b.Y)+" "+b.Width+" "+b.Height);
             }
         }
@@ -345,6 +382,7 @@ class Aura : Form {
         }catch(Exception e){Remove(id);Fail(test?e.ToString():e.Message);}
     }
     [STAThread]static void Main(string[] args){
+        if(args.Length==1&&args[0]=="--dock-probe"){Environment.ExitCode=23;return;}
         test=args.Length>0&&args[0]=="--test";check=args.Contains("--check");if(check)Directory.CreateDirectory(testPath);
         if(test){Directory.CreateDirectory(testPath);File.WriteAllText(Path.Combine(testPath,"error.txt"),"");File.WriteAllText(Path.Combine(testPath,"pass.txt"),"");}bool first;
         using(var guard=new System.Threading.Mutex(true,(test||check)?"AuraWallpaperTest":"AuraWallpaperApp",out first)){

@@ -4,6 +4,17 @@ const $=q=>document.querySelector(q), all=q=>[...document.querySelectorAll(q)]
 const main=$('main'),stage=$('#stage'),bridge=chrome.webview,send=m=>bridge.postMessage(m)
 const wall=location.search==='?wall',test=location.search==='?test'
 import {fields,sample,statsMessage,stats} from './motion.js'
+let gaming=false,blocked=false,hiddenPage=false,remaining=0,deadline=0
+function suspendScene(value){
+ if(value===blocked)return
+ blocked=value
+ if(wall&&blocked){
+ remaining=deadline?Math.max(1,deadline-Date.now()):0
+ clearTimeout(delay)
+ }
+ E.suspend(blocked||hiddenPage)
+ if(wall&&!blocked)rotate(remaining)
+}
 let spotifyStatus='disconnected'
 function spotifyControls(){
  return '<hr><h3>Spotify</h3><p>'+esc(spotifyStatus)+'</p>'+(spotifyStatus==='connected'?btn('spotifyOff','Disconnect'):'<p>Register http://127.0.0.1:43821/aura as the redirect URI. Enter the public client ID only.</p><input class="wide" id="client" placeholder="Spotify client ID" maxlength="32" value="'+esc(localStorage.client||'')+'"><br><br>'+btn('spotifyOn','Connect Spotify'))+'<p>Uses the Music widget. Sign-in lasts until Aura exits.</p>'
@@ -25,7 +36,7 @@ function features(){
  if(wall)send(launcher?'dock '+Math.round(launcher.x)+' '+Math.round(launcher.y):'dock -1 -1')
  else if(launcher)send('dock-list')
  const types=state.widgets.map(a=>a.type)
- send('features '+(state.reactive||types.includes('Visualizer')?'audio ':'')+(types.includes('Music')?'music ':'')+(types.includes('System')?'metrics ':'')+(state.autoPause?'':'always'))
+ send('features '+(state.follow||state.parallax||state.tracking&&/\.vrm$/i.test(state.modelName)?'pointer ':'')+(state.reactive||types.includes('Visualizer')?'audio ':'')+(types.includes('Music')?'music ':'')+(types.includes('System')?'metrics ':'')+(state.autoPause?'':'always'))
 }
 async function weather(){
  let a=state
@@ -67,9 +78,13 @@ function refreshTimeline(){
  at=(E.time()/state.duration)%1
  $('#seek').value=at*1000;$('#stamp').textContent=(at*state.duration).toFixed(1)+' s'
 }
-setInterval(refreshTimeline,80)
+let lastTimeline=0
+function updateTimeline(now){
+ if(page!=='Studio'||panel!=='Timeline'||now-lastTimeline<100)return
+ lastTimeline=now;refreshTimeline()
+}
 function settings(){
- return '<div class="prefs"><div class="panel"><h2>Desktop</h2><label>Target display'+monitorMenu()+'</label><br>'+controls()+
+ return '<div class="prefs"><div class="panel"><h2>Gaming</h2><label><input id="gaming" type="checkbox" '+(gaming?'checked':'')+'> Pause all rendering now</label><p>For windowed games. Resume here or from the tray.</p><label>When an app goes fullscreen<select id="scope">'+options(['Pause all displays','Pause covered display'],localStorage.scope||'Pause all displays')+'</select></label><p>Uses each scene’s fullscreen pause setting.</p><hr><h2>Desktop</h2><label>Target display'+monitorMenu()+'</label><br>'+controls()+
  '<label><input type="checkbox" id="boot" '+(boot?'checked':'')+'> Launch Aura at sign-in</label><p>Restores saved display assignments.</p><hr><h2>Appearance</h2><label>Interface<select id="appearance">'+options(['Midnight','OLED','Light'],localStorage.theme||'Midnight')+'</select></label><label>Accent <input type="color" id="accent" value="'+(localStorage.accent||'#c79aff')+'"></label><label><input type="checkbox" id="match" '+(localStorage.match==='yes'?'checked':'')+'> Match scene accent</label>'+spotifyControls()+'</div>'+
  '<div class="panel"><h2>Playlist</h2><p>Pick wallpapers in playback order. Starts on '+liveLabel()+'.</p><label>Minutes per wallpaper<input type="number" id="minutes" min="1" max="1440" value="'+(localStorage['minutes'+monitor]||15)+'"></label><br>'+row(btn('rotate','Start rotation','Animation','primary'),btn('noRotate','Stop'))+'<hr>'+[...saved,...originals].map((a,i)=>'<label><input type="checkbox" data-playlist="'+i+'" '+(playlist().includes(key(a))?'checked':'')+'> '+esc(a.name)+'</label>').join('')+'</div></div>'
 }
@@ -77,11 +92,14 @@ function playlist(){
  const available=new Set([...saved,...originals].map(key))
  return [...new Set(JSON.parse(localStorage['playlist'+monitor]||'[]'))].filter(id=>available.has(id))
 }
-function rotate(){
+function rotate(resumeMs=0){
  clearTimeout(delay)
- if(!wall||localStorage['rotate'+monitor]!=='yes')return
+ deadline=0;remaining=0
+ if(!wall||blocked||localStorage['rotate'+monitor]!=='yes')return
  saved=JSON.parse(localStorage.saved||'[]')
  if(playlist().length<2)return
+ const interval=resumeMs||Math.max(1,+localStorage['minutes'+monitor]||15)*60000
+ deadline=Date.now()+interval
  delay=setTimeout(()=>{
  saved=JSON.parse(localStorage.saved||'[]')
  const ids=playlist()
@@ -91,7 +109,7 @@ function rotate(){
  const next=choices[(choices.findIndex(a=>key(a)===key(state))+1)%choices.length]
  localStorage['live'+monitor]=JSON.stringify(next)
  openScene(next)
- },Math.max(1,+localStorage['minutes'+monitor]||15)*60000)
+ },interval)
 }
 window.addEventListener('storage',e=>{
  if(wall&&['rotate'+monitor,'minutes'+monitor,'playlist'+monitor,'saved'].includes(e.key))rotate()
@@ -328,7 +346,7 @@ function studio(){
 function clock(){
  if($('#clock'))$('#clock').innerHTML='<h2>'+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+'</h2><p>'+new Date().toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'})+'</p>'
 }
-setInterval(clock,10000)
+if(!wall)setInterval(()=>{if(!blocked)clock()},10000)
 function draw(){
  if(wall)return
  list=filterList();theme()
@@ -338,7 +356,12 @@ function draw(){
  const mount=$('.mount')
  if(!fullscreen)mount?.prepend(stage)
  clock()
- if(state.video&&ready)E.pause(!playing||(!mount&&!fullscreen))
+ const hide=!mount&&!fullscreen
+ if(hide!==hiddenPage){
+ hiddenPage=hide;send(hide?'preview off':'preview on')
+ E.suspend(blocked||hide)
+ }
+ if(state.video&&ready)E.pause(!playing)
  if($('#results')&&!list.length)$('#results').innerHTML='<br><p>No wallpapers here yet.</p>'
 }
 async function openScene(a){
@@ -531,6 +554,8 @@ main.oninput=e=>{
  if(a.id==='appearance'){localStorage.theme=a.value;return theme()}
  if(a.id==='match'){localStorage.match=a.checked?'yes':'no';return theme()}
  if(a.id==='accent'){localStorage.accent=a.value;return theme()}
+ if(a.id==='gaming')return send(a.checked?'game on':'game off')
+ if(a.id==='scope'){localStorage.scope=a.value;send(a.selectedIndex?'scope covered':'scope all');return}
  if(a.id==='boot')return send('startup '+(a.checked?'yes':'no'))
  if(a.id==='seek'){scrub(+a.value/1000);$('#stamp').textContent=(at*state.duration).toFixed(1)+' s';const b=$('[data-act="play"]');b.innerHTML=icon('Animation')+'Play';return}
  if(a.id==='note'){state.note=a.value;return}
@@ -554,12 +579,12 @@ main.oninput=e=>{
  if(!k)return
  state[k]=a.type==='checkbox'?a.checked:typeof state[k]==='number'?+a.value:a.value
  if(a.type==='range')a.previousElementSibling.textContent=a.value+a.dataset.unit
- if(k==='reactive'||k==='autoPause')features()
+ if(['reactive','autoPause','follow','parallax','tracking'].includes(k))features()
  if(k==='duration'&&!playing){
  scrub(at)
  $('#stamp').textContent=(at*state.duration).toFixed(1)+' s'
  }
- if(k==='volume'&&state.video){$('video').muted=!state.volume;if(playing)$('video').play().catch(error)}
+ if(k==='volume'&&state.video){$('video').muted=!state.volume;if(playing&&!blocked&&!hiddenPage)$('video').play().catch(error)}
  if(k==='clip'||k==='loop')E.playClip()
 }
 function exitFull(){if(document.body.classList.contains('full')){document.body.classList.remove('full');draw()}}
@@ -591,6 +616,13 @@ stage.onpointermove=e=>{
 stage.onwheel=e=>{if(page==='Studio'&&state.model&&!wall){state.scale=Math.max(5,Math.min(300,state.scale-Math.sign(e.deltaY)*5));if(panel==='Model')$('#props').innerHTML=props()}}
 bridge.addEventListener('message',e=>{
  let m=e.data
+ if(m==='suspend'||m==='wake'){suspendScene(m==='suspend');return}
+ if(m==='game on'||m==='game off'){
+ gaming=m==='game on'
+ if($('#gaming'))$('#gaming').checked=gaming
+ toast(gaming?'Gaming mode on · Rendering paused':'Gaming mode off')
+ return
+ }
  if(test&&m==='test-workshop'){workshopTest=true;return}
  if(m.startsWith('spotify ')){spotifyStatus=m.slice(8);if(page==='Settings')draw();toast('Spotify · '+spotifyStatus);return}
  if(m.startsWith('apps ')){apps=m.slice(5);stats.apps=apps;if($('#dockNames'))$('#dockNames').textContent=apps;return}
@@ -609,7 +641,7 @@ bridge.addEventListener('message',e=>{
  if(wall){
  if(m==='reload')openScene(pending())
  else if(m.startsWith('pointer')){let [,x,y,w,h]=m.split(' ');E.pointer(x/w,y/h)}
- else E.pause(m==='pause')
+ else if(m==='pause'||m==='play')suspendScene(m==='pause')
  }else{
  if(!m.startsWith('status '))return
  const [,idx,mode]=m.split(' ')
@@ -629,8 +661,12 @@ bridge.addEventListener('message',e=>{
  }
 })
 if(wall){document.body.className='wall';await openScene(pending())}
-else{await navigate('Home',state);send('ready')}
-requestAnimationFrame(E.frame)
+else{
+ send(localStorage.scope==='Pause covered display'?'scope covered':'scope all')
+ await navigate('Home',state);send('ready')
+}
+if(test||wall)window.auraFrames=0
+E.start(wall?null:updateTimeline)
 async function regressions(wait){
  const failures=[]
  let total=0
@@ -656,6 +692,11 @@ async function regressions(wait){
  await act('Widgets')
  for(const type of widgetKinds)await act('add:'+type)
  check(state.widgets.every(w=>w.x>=0&&w.x<=100&&w.y>=0&&w.y<=100),'widget placed off screen')
+ const launcher=state.widgets.find(w=>w.type==='Launcher')
+ check(!!launcher&&!!$('[data-act="dockPick"]'),'launcher configuration visible')
+ const exported=await pack()
+ const metaLength=new DataView(await exported.slice(5,9).arrayBuffer()).getUint32(0,true)
+ check(!JSON.parse(await exported.slice(9,9+metaLength).text()).scene.widgets.some(w=>w.type==='Launcher'),'dock excluded from export')
  state.note='private';state.city='private';state.volume=40;state.reactive=true
  const packed=await pack(),restored=await unpack(packed)
  check(!restored.note&&!restored.city&&!restored.volume&&!restored.reactive&&!restored.widgets.some(w=>['Music','Weather','Launcher','Visualizer'].includes(w.type)),'export privacy')
@@ -705,6 +746,22 @@ async function regressions(wait){
  check(E.time()===7&&$('#stamp').textContent==='7.0 s','duration change leaves stale playhead')
  await act('Audio');input('[data-key="volume"]',1);await wait(120)
  check(movie.paused,'volume unpauses video')
+ await act('play');await wait(120)
+ suspendScene(true)
+ input('[data-key="volume"]',0)
+ const videoTime=movie.currentTime
+ await wait(140)
+ check(movie.paused&&movie.currentTime===videoTime,'game mode suspends media despite volume input')
+ suspendScene(false);await wait(160)
+ check(!movie.paused&&movie.currentTime!==videoTime,'video resumes after gaming')
+ await act('play');suspendScene(true);suspendScene(false)
+ check(movie.paused,'gaming preserves manual video pause')
+ const gif=Uint8Array.from(atob('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='),c=>c.charCodeAt(0))
+ await pick(false,new File([gif],'animation.gif',{type:'image/gif'}))
+ suspendScene(true)
+ check($('#sky').style.backgroundImage==='none','CSS animation suspended')
+ suspendScene(false)
+ check($('#sky').style.backgroundImage.startsWith('url('),'CSS animation restored')
  await navigate('Studio',fox)
  await Promise.all([openScene(pip),openScene(fox),openScene(originals[0])])
  check(ready&&!state.model&&!E.isAvatar()&&!E.clips().length,'stale model after rapid selection')
