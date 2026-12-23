@@ -29,7 +29,7 @@ partial class Aura {
         if(before==null||after==null)return "unavailable";
         double sum=0;int matches=0;
         foreach(string name in after.Keys){
-            if(!name.EndsWith("engtype_3D")||!before.Contains(name)||!processes.Keys.Any(pid=>name.StartsWith("pid_"+pid+"_")))continue;
+            if(!Is3DEngine(name)||!before.Contains(name)||!processes.Keys.Any(pid=>name.StartsWith("pid_"+pid+"_",StringComparison.OrdinalIgnoreCase)))continue;
             sum+=CounterSample.Calculate(before[name].Sample,after[name].Sample);matches++;
         }
         return matches==0?"unavailable":sum.ToString("F2")+"%";
@@ -76,6 +76,14 @@ partial class Aura {
         }
     }
     async Task Benchmark(){
+        Require(Is3DEngine("pid_1_engtype_3d")&&Is3DEngine("pid_2_engtype_3D")&&!Is3DEngine("pid_1_engtype_copy"),"GPU engine detection");
+        using(var window=new Form{FormBorderStyle=FormBorderStyle.None,ShowInTaskbar=false,StartPosition=FormStartPosition.Manual,Bounds=new Rectangle(-12000,-12000,800,600)}){
+            window.Show();
+            var bounds=window.Bounds;
+            Require(CoversDisplay(window.Handle,bounds),"Unfocused fullscreen detection");
+            Require(!CoversDisplay(window.Handle,new Rectangle(bounds.X,bounds.Y,801,600)),"Partial coverage treated as fullscreen");
+            Require(!CoversDisplay(FindWindow("Progman",null),Screen.PrimaryScreen.Bounds),"Desktop treated as fullscreen");
+        }
         File.WriteAllText(Path.Combine(testPath,"performance.txt"),"");
         foreach(var a in surfaces.Values){a.loading=false;a.sleeping=false;Sync(a);}
         simulatedGame=Screen.PrimaryScreen.Bounds;

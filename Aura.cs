@@ -24,6 +24,11 @@ partial class Aura : Form {
     [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr w,ref Point p);
     [DllImport("user32.dll")] static extern bool GetCursorPos(out Point p);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window,uint flags);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr window,out RectangleEdges r);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr window,System.Text.StringBuilder name,int size);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr w,out RectangleEdges r);
     struct RectangleEdges { public int left,top,right,bottom; }
     static readonly IntPtr zero=IntPtr.Zero;
@@ -72,13 +77,16 @@ partial class Aura : Form {
     ToolStripMenuItem gameSwitch;
     string gpu="-";
     System.Diagnostics.InstanceDataCollection previous;
+    static bool Is3DEngine(string name){
+        return name.EndsWith("engtype_3D",StringComparison.OrdinalIgnoreCase);
+    }
     void SampleGpu(){
         try{
             var sample=new System.Diagnostics.PerformanceCounterCategory("GPU Engine").ReadCategory()["Utilization Percentage"];
             if(previous!=null){
                 float usage=0;
                 foreach(string name in sample.Keys){
-                    if(!name.EndsWith("engtype_3D")||!previous.Contains(name))continue;
+                    if(!Is3DEngine(name)||!previous.Contains(name))continue;
                     usage+=System.Diagnostics.CounterSample.Calculate(previous[name].Sample,sample[name].Sample);
                 }
                 gpu=Math.Max(0,Math.Min(100,(int)usage)).ToString();
@@ -288,17 +296,34 @@ partial class Aura : Form {
         Post(on?"game on":"game off");
         CheckForeground();
     }
+    bool CoversDisplay(IntPtr window,Rectangle screen){
+        if(window==zero||window==Handle||IsIconic(window))return false;
+        RectangleEdges r,client;
+        if(!GetWindowRect(window,out r)||!Rectangle.FromLTRB(r.left,r.top,r.right,r.bottom).Contains(screen))return false;
+        // Maximized windows can extend past the monitor while leaving the taskbar visible.
+        if(!GetClientRect(window,out client)||client.right<screen.Width||client.bottom<screen.Height)return false;
+        var name=new System.Text.StringBuilder(128);
+        GetClassName(window,name,name.Capacity);
+        string kind=name.ToString();
+        return kind!="WorkerW"&&kind!="Progman"&&kind!="Shell_TrayWnd"&&kind!="Shell_SecondaryTrayWnd";
+    }
     void CheckForeground(){
         IntPtr w=GetForegroundWindow();
         bool desktop=w!=zero&&(w==FindWindow("Progman",null)||FindWindowEx(w,zero,"SHELLDLL_DefView",null)!=zero||
             surfaces.Values.Any(a=>!a.loading&&a.desk.IsHandleCreated&&
             (GetParent(a.desk.Handle)==w||a.dock!=null&&a.dock.IsHandleCreated&&a.dock.Handle==w)));
-        Rectangle? bounds=null;
-        RectangleEdges r;
-        if(test)bounds=simulatedGame;
-        else if(!desktop&&w!=zero&&w!=Handle&&GetWindowRect(w,out r))
-            bounds=Rectangle.FromLTRB(r.left,r.top,r.right,r.bottom);
-        bool fullscreen=bounds.HasValue&&Screen.AllScreens.Any(s=>bounds.Value.Contains(s.Bounds));
+        var covered=new HashSet<Rectangle>();
+        foreach(var screen in Screen.AllScreens){
+            var b=screen.Bounds;
+            if(test){
+                if(simulatedGame.HasValue&&simulatedGame.Value.Contains(b))covered.Add(b);
+                continue;
+            }
+            // A game can stay fullscreen on one monitor while another has focus.
+            var center=new Point(b.Left+b.Width/2,b.Top+b.Height/2);
+            if((!desktop&&CoversDisplay(w,b))||CoversDisplay(GetAncestor(WindowFromPoint(center),2),b))covered.Add(b);
+        }
+        bool fullscreen=covered.Count>0;
         bool suspend=manualGame||fullscreen||(!test&&(!Visible||WindowState==FormWindowState.Minimized));
         if(suspend!=previewSleeping){
             previewSleeping=suspend;
@@ -306,7 +331,7 @@ partial class Aura : Form {
         }
         foreach(var a in surfaces.Values){
             if(a.loading||a.desk.IsDisposed||!a.desk.IsHandleCreated)continue;
-            bool sleep=manualGame||a.autoPause&&fullscreen&&(allDisplays||bounds.Value.Contains(a.bounds));
+            bool sleep=manualGame||a.autoPause&&fullscreen&&(allDisplays||covered.Contains(a.bounds));
             if(sleep!=a.sleeping){a.sleeping=sleep;Sync(a);}
             if(a.dock!=null){
                 bool show=desktop&&!fullscreen&&!test;

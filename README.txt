@@ -1,4 +1,4 @@
-﻿AURA   /   0.3.2   •   Windows x64 preview
+﻿AURA   /   0.3.3   •   Windows x64 preview
 
 Run Aura.exe from the extracted Aura folder. Keep the DLLs and ui folder with it.
 Requires .NET Framework 4.8, Edge WebView2 Runtime and WebGL 2 for 3D.
@@ -41,6 +41,10 @@ STUDIO
   tolerance to remove it. Transparent PNG files need no color removal.
 • Effects includes fog, snow, rain, storms, petals and fireflies. Choose
   24, 30 or 60 FPS and whether to pause under a fullscreen app.
+  Aura checks the foreground window and the window at the center of each
+  display so a visible fullscreen game can keep wallpapers paused when
+  focus moves to another monitor. An overlay covering the center of an
+  unfocused game can interfere with detection. Use Gaming mode in that case.
   Settings defaults to pausing eligible scenes on all displays. Choose
   Pause covered display to keep other screens running. For windowed games,
   turn on Gaming mode in the tray menu or Settings. This pauses all scenes
