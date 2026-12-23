@@ -1,4 +1,4 @@
-﻿AURA   /   0.3.3   •   Windows x64 preview
+﻿AURA   /   0.3.4   •   Windows x64 preview
 
 Run Aura.exe from the extracted Aura folder. Keep the DLLs and ui folder with it.
 Requires .NET Framework 4.8, Edge WebView2 Runtime and WebGL 2 for 3D.
@@ -49,6 +49,9 @@ STUDIO
   Pause covered display to keep other screens running. For windowed games,
   turn on Gaming mode in the tray menu or Settings. This pauses all scenes
   until you turn it off or exit Aura. Manually paused scenes stay paused.
+  The Home screen shows when Gaming mode or a fullscreen app has paused
+  playback. A hidden game can still use the GPU. If you want to pause
+  wallpapers during a background race or benchmark, use Gaming mode.
 • Camera includes mouse parallax, a local time brightness cycle, a soft
   contact shadow, outline glow and light tint sampled when loading a scene.
 • Widgets are part of the wallpaper. Drag in Studio, then adjust size or

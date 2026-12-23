@@ -303,13 +303,25 @@ const modelButton=()=>btn('model','Import model','Plus','wide')
 const media=()=>btn('media','Import image / video','Plus','wide')
 const apply=()=>row(displays.length>1?monitorMenu():'',btn('apply','Apply wallpaper','Display','primary'))
 let list=[],fav=JSON.parse(localStorage.fav||'[]')
+let displaySleeping=false
+function playbackLabel(){
+ if(gaming)return 'Paused by Gaming mode'
+ if(status==='off')return 'Preview'
+ if(status==='paused')return 'Paused on '+liveLabel()
+ if(displaySleeping)return liveLabel()+' paused for fullscreen app'
+ return 'Playing on '+liveLabel()
+}
+function refreshPlaybackLabel(){
+ const label=$('#playbackLabel')
+ if(label)label.textContent=playbackLabel()
+}
 const key=a=>a.id||a.name
 function controls(){
  const live=status!=='off'
  return live?row(btn('toggle',status==='paused'?'Resume':'Pause',status==='paused'?'Animation':'Pause'),btn('stop','Stop','Stop')):''
 }
 function home(){
- return '<div class="hero mount"><article><h1>'+esc(state.name)+'</h1><p>'+(status==='off'?'Preview':status==='paused'?'Paused on '+liveLabel():'Playing on '+liveLabel())+'</p>'+row(btn('edit','Customize','Studio',status==='off'?'':'primary'),status==='off'?apply():controls())+'</article></div>'+
+ return '<div class="hero mount"><article><h1>'+esc(state.name)+'</h1><p id="playbackLabel">'+playbackLabel()+'</p>'+row(btn('edit','Customize','Studio',status==='off'?'':'primary'),status==='off'?apply():controls())+'</article></div>'+
  row('<h2>'+(saved.length?'Your library':'Featured wallpapers')+'</h2>',fill,btn('Library','See all  ›','','flat'))+
  tiles(list.slice(0,4),'item')+
  '<h2>Desktop overview</h2>'+row('<div class="widget">'+icon('Clock')+'<div id="clock"></div></div>','<div class="widget">'+icon('Display')+'<div><h3>'+liveLabel()+'</h3><p>'+esc(displays[monitor])+'</p></div></div>','<button class="widget" data-act="Studio">'+icon('Model')+'<div><h3>Aura Studio</h3><p>Create a 3D scene</p></div></button>')
@@ -617,8 +629,14 @@ stage.onwheel=e=>{if(page==='Studio'&&state.model&&!wall){state.scale=Math.max(5
 bridge.addEventListener('message',e=>{
  let m=e.data
  if(m==='suspend'||m==='wake'){suspendScene(m==='suspend');return}
+ if(m.startsWith('sleep ')){
+ const [,id,value]=m.split(' ')
+ if(+id===monitor){displaySleeping=value==='yes';refreshPlaybackLabel()}
+ return
+ }
  if(m==='game on'||m==='game off'){
  gaming=m==='game on'
+ refreshPlaybackLabel()
  if($('#gaming'))$('#gaming').checked=gaming
  toast(gaming?'Gaming mode on · Rendering paused':'Gaming mode off')
  return
@@ -671,6 +689,14 @@ async function regressions(wait){
  const failures=[]
  let total=0
  const check=(pass,name)=>{total++;if(!pass)failures.push(name)}
+ const initialStatus=status
+ status='active';displaySleeping=true;refreshPlaybackLabel()
+ check($('#playbackLabel')?.textContent.includes('fullscreen'),'fullscreen pause label')
+ gaming=true;refreshPlaybackLabel()
+ check($('#playbackLabel')?.textContent.includes('Gaming mode'),'gaming pause label')
+ gaming=false;displaySleeping=false;refreshPlaybackLabel()
+ check($('#playbackLabel')?.textContent.startsWith('Playing'),'resume label')
+ status=initialStatus;refreshPlaybackLabel()
  const input=(selector,value)=>{
  const el=$(selector)
  el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}))

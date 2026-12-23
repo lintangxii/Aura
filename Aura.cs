@@ -233,6 +233,7 @@ partial class Aura : Form {
                 }
                 if(msg=="ready"){
                     Setup();Post(previewSleeping?"suspend":"wake");
+                    if(manualGame)Post("game on");
                     if(check){
                         await System.Threading.Tasks.Task.Delay(1250);
                         var ui=await c.ExecuteScriptAsync("JSON.stringify([document.querySelector('h1').innerText,document.querySelectorAll('.tile').length,document.querySelector('.hero').innerText])");
@@ -281,6 +282,11 @@ partial class Aura : Form {
     }
     void Status(){
         Surface a;Post("status "+selected+" "+(!surfaces.TryGetValue(selected,out a)?"off":a.loading?"loading":a.paused?"paused":"active"));
+        ReportSleep();
+    }
+    void ReportSleep(){
+        Surface a;
+        Post("sleep "+selected+" "+(surfaces.TryGetValue(selected,out a)&&a.sleeping?"yes":"no"));
     }
     void Sync(Surface a){if(!a.loading)a.live.CoreWebView2.PostWebMessageAsString(a.paused||a.sleeping?"pause":"play");}
     void Toggle(){bool pause=surfaces.Values.Any(a=>!a.paused);foreach(var a in surfaces.Values){a.paused=pause;Sync(a);}Status();}
@@ -332,7 +338,11 @@ partial class Aura : Form {
         foreach(var a in surfaces.Values){
             if(a.loading||a.desk.IsDisposed||!a.desk.IsHandleCreated)continue;
             bool sleep=manualGame||a.autoPause&&fullscreen&&(allDisplays||covered.Contains(a.bounds));
-            if(sleep!=a.sleeping){a.sleeping=sleep;Sync(a);}
+            if(sleep!=a.sleeping){
+                a.sleeping=sleep;Sync(a);
+                Surface current;
+                if(surfaces.TryGetValue(selected,out current)&&a==current)ReportSleep();
+            }
             if(a.dock!=null){
                 bool show=desktop&&!fullscreen&&!test;
                 if(show&&!a.dock.Visible){a.dock.Show();a.dock.BringToFront();}
