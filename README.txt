@@ -1,4 +1,4 @@
-﻿AURA   /   0.3   •   Windows x64 preview
+﻿AURA   /   0.3.1   •   Windows x64 preview
 
 Run Aura.exe from the extracted Aura folder. Keep the DLLs and ui folder with it.
 Requires .NET Framework 4.8, Edge WebView2 Runtime and WebGL 2 for 3D.
@@ -119,10 +119,16 @@ render loop and model/widget code. Run build.cmd in a writable development
 directory on Windows 11 with the .NET Framework compiler. If Windows blocks
 compilation under Documents, copy the folder to a temporary build directory.
 Aura.exe --check checks normal startup using a temporary profile.
-Aura.exe --test uses a separate profile, renders sample scenes, checks
+Aura.exe --test uses a separate profile. It runs 37 editor regression
+checks, including a silent MP4, image thumbnails, malformed package input,
+widget placement, timeline playback, search, favorites and preview state.
+The integration pass renders sample scenes, checks
 imports, tests up to two offscreen desktop windows, and exits. Diagnostics
 are under %TEMP%\AuraTestView. The optional FBX test runs if a local test
 fixture named bunny.fbx is present under ui. It is not distributed.
+A successful run ends pass.txt with "complete". Failures write error.txt
+and return a nonzero exit code. Run node workshop/test.mjs separately
+for the local moderation, upload validation and download checks.
 
 CREDITS
 U²-Net small model by Qin et al. from https://github.com/danielgatis/rembg/releases/tag/v0.0.0

@@ -26,14 +26,20 @@ export function asset(key,file){
  tx.onabort=()=>no(tx.error)
  })
 }
-let urls=new Map()
+const urls=new Map()
 export async function url(key){
- if(!urls.has(key))urls.set(key,URL.createObjectURL(await asset(key)))
+ if(!urls.has(key)){
+ const blob=await asset(key)
+ if(!blob)throw Error('Scene asset not found.')
+ if(!urls.has(key))urls.set(key,URL.createObjectURL(blob))
+ }
  return urls.get(key)
 }
 export function bg(i){return 'background-image:url(skies.png);background-size:201% 201%;background-position:'+(i%2*100)+'% '+(i>1?100:0)+'%'}
 const layer=document.createElement('canvas'),paint=layer.getContext('2d')
 layer.id='cutout';stage.insertBefore(layer,fx)
+let photo=null
+export const backgroundPhoto=()=>photo
 let layerImage,signature,materials=[],contact,baseHeight,match='#ffffff'
 function cutout(){
  if(!layerImage)return
@@ -55,7 +61,7 @@ async function lightFromScene(id){
  let im
  if(typeof s.bg==='number')im=el('atlas')
  else if(s.video)im=video
- else{im=new Image();im.src=await url(s.bg)}
+ else im=photo
  if(im.decode)await im.decode()
  if(id!==generation)return
  const c=document.createElement('canvas');c.width=c.height=12;const p=c.getContext('2d')
@@ -106,21 +112,31 @@ function release(o){
  })
 }
 export async function load(state){
- const id=++generation;s=state;t=0
+ const id=++generation;s=state;t=0;paused=false
  garments?.dispose();garments=null
  if(pivot){release(pivot);pivot.clear();renderer.clear()}
  mixer=null;action=null;animations=[];vrm=null;scrub=null
  video.pause();video.removeAttribute('src');video.load();video.style.display='none'
+ for(const [key,u] of urls)if(key!==s.bg){URL.revokeObjectURL(u);urls.delete(key)}
  layerImage?.close();layerImage=null;layer.hidden=true;signature=null;materials=[];match='#ffffff'
- sky.style.cssText=''
+ photo=null;sky.style.cssText=''
  if(typeof s.bg==='number')sky.style.cssText=bg(s.bg)
  else{
  const u=await url(s.bg)
  if(id!==generation)return
  if(s.video){
  video.src=u;video.style.display='block';video.muted=true
- if(!paused)await video.play()
- }else sky.style.backgroundImage='url('+u+')'
+ if(!paused)await video.play().catch(e=>{
+ if(id!==generation||paused)return
+ throw Error('Cannot play video: '+(video.error?.message||e.message))
+ })
+ }else{
+ const image=new Image()
+ image.src=u
+ await image.decode()
+ if(id!==generation)return
+ photo=image;sky.style.backgroundImage='url('+u+')'
+ }
  }
  if(id!==generation)return
  if(s.layer){

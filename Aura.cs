@@ -110,7 +110,7 @@ class Aura : Form {
     int ticks;
     static string testPath=Path.Combine(Path.GetTempPath(),"AuraTestView");
     void Fail(string s) {
-        if(test||check){File.WriteAllText(Path.Combine(testPath,"error.txt"),s);Close();}
+        if(test||check){Environment.ExitCode=1;File.WriteAllText(Path.Combine(testPath,"error.txt"),s);Close();}
         else MessageBox.Show(this,s,"Aura");
     }
     Aura(bool boot){startup=boot;
@@ -162,10 +162,14 @@ class Aura : Form {
                     using(var output=File.Create(Path.Combine(testPath,msg+".png")))await c.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,output);
                     return;
                 }
-                if(msg.StartsWith("fail"))Fail(msg);
+                if(msg.StartsWith("fail")){Fail(msg);return;}
                 if(surface!=null && msg=="loaded"){
                     await System.Threading.Tasks.Task.Delay(800);
                     string info=await c.ExecuteScriptAsync("JSON.stringify([innerWidth,innerHeight,document.querySelector('#gl').width])");
+                    string expected="["+surface.bounds.Width+","+surface.bounds.Height+","+surface.bounds.Width+"]";
+                    if(GetParent(surface.desk.Handle)==zero || info.Trim('"')!=expected){
+                        Fail("Unexpected desktop renderer dimensions: "+info+" expected "+expected);return;
+                    }
                     File.AppendAllText(Path.Combine(testPath,"pass.txt")," desktop child "+GetParent(surface.desk.Handle)+" "+info);
                     if(selected==0&&Screens.Length>1){
                         selected=1;
@@ -180,7 +184,7 @@ class Aura : Form {
                         primary.paused=false;Sync(primary);
                         File.AppendAllText(Path.Combine(testPath,"pass.txt")," independent pause/remove");
                     }
-                    Stop();Close();return;
+                    Stop();File.AppendAllText(Path.Combine(testPath,"pass.txt")," complete");Close();return;
                 }
                 if(msg.StartsWith("pass")){
                     using(var bar=new DockBar(Screen.PrimaryScreen.Bounds,40,50)){
@@ -345,7 +349,12 @@ class Aura : Form {
         if(test){Directory.CreateDirectory(testPath);File.WriteAllText(Path.Combine(testPath,"error.txt"),"");File.WriteAllText(Path.Combine(testPath,"pass.txt"),"");}bool first;
         using(var guard=new System.Threading.Mutex(true,(test||check)?"AuraWallpaperTest":"AuraWallpaperApp",out first)){
             if(!first){if(test||check)return;MessageBox.Show("Aura is already running. Check the system tray.");return;}
-            Application.EnableVisualStyles();if(test)File.WriteAllText(Path.Combine(testPath,"trace.log"),"start ");if(test)Application.ThreadException+=(o,e)=>File.AppendAllText(Path.Combine(testPath,"trace.log"),e.Exception.ToString());Application.Run(new Aura(args.Contains("--startup")));
+            Application.EnableVisualStyles();if(test)File.WriteAllText(Path.Combine(testPath,"trace.log"),"start ");if(test||check)Application.ThreadException+=(o,e)=>{
+                Environment.ExitCode=1;
+                File.WriteAllText(Path.Combine(testPath,"error.txt"),e.Exception.ToString());
+                Application.Exit();
+            };
+            Application.Run(new Aura(args.Contains("--startup")));
         }
     }
 }

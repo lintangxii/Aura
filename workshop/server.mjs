@@ -1,4 +1,5 @@
 ﻿import http from 'node:http'
+import {validatePackage} from '../ui/package.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import {randomUUID} from 'node:crypto'
@@ -52,7 +53,7 @@ export function workshop(dir){
  const end=data.readUInt32LE(5)+9
  if(end>200009||end>n)throw Error()
  const {scene,files}=JSON.parse(data.toString('utf8',9,end))
- if(typeof scene.name!=='string'||!scene.name.trim()||scene.name.length>80||!Array.isArray(files)||files.length>3||files.some(a=>!['model','bg','layer'].includes(a.k)||!Number.isSafeInteger(a.size)||a.size<0)||files.reduce((n,f)=>n+f.size,end)!==n)throw Error()
+ validatePackage(scene,files,n-end)
  const id=randomUUID(),folder=path.join(pending,id)
  const meta={name:scene.name.trim(),id,bytes:n,date:new Date().toISOString()}
  fs.mkdirSync(folder);fs.writeFileSync(path.join(folder,'scene.aura'),data);fs.writeFileSync(path.join(folder,'metadata.json'),JSON.stringify(meta))

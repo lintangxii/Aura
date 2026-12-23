@@ -1,4 +1,5 @@
 import * as E from './engine.js'
+import {validatePackage} from './package.mjs'
 const $=q=>document.querySelector(q), all=q=>[...document.querySelectorAll(q)]
 const main=$('main'),stage=$('#stage'),bridge=chrome.webview,send=m=>bridge.postMessage(m)
 const wall=location.search==='?wall',test=location.search==='?test'
@@ -72,14 +73,19 @@ function settings(){
  '<label><input type="checkbox" id="boot" '+(boot?'checked':'')+'> Launch Aura at sign-in</label><p>Restores saved display assignments.</p><hr><h2>Appearance</h2><label>Interface<select id="appearance">'+options(['Midnight','OLED','Light'],localStorage.theme||'Midnight')+'</select></label><label>Accent <input type="color" id="accent" value="'+(localStorage.accent||'#c79aff')+'"></label><label><input type="checkbox" id="match" '+(localStorage.match==='yes'?'checked':'')+'> Match scene accent</label>'+spotifyControls()+'</div>'+
  '<div class="panel"><h2>Playlist</h2><p>Pick wallpapers in playback order. Starts on '+liveLabel()+'.</p><label>Minutes per wallpaper<input type="number" id="minutes" min="1" max="1440" value="'+(localStorage['minutes'+monitor]||15)+'"></label><br>'+row(btn('rotate','Start rotation','Animation','primary'),btn('noRotate','Stop'))+'<hr>'+[...saved,...originals].map((a,i)=>'<label><input type="checkbox" data-playlist="'+i+'" '+(playlist().includes(key(a))?'checked':'')+'> '+esc(a.name)+'</label>').join('')+'</div></div>'
 }
-const playlist=()=>JSON.parse(localStorage['playlist'+monitor]||'[]')
+function playlist(){
+ const available=new Set([...saved,...originals].map(key))
+ return [...new Set(JSON.parse(localStorage['playlist'+monitor]||'[]'))].filter(id=>available.has(id))
+}
 function rotate(){
  clearTimeout(delay)
  if(!wall||localStorage['rotate'+monitor]!=='yes')return
- const ids=playlist()
- if(ids.length<2)return
+ saved=JSON.parse(localStorage.saved||'[]')
+ if(playlist().length<2)return
  delay=setTimeout(()=>{
  saved=JSON.parse(localStorage.saved||'[]')
+ const ids=playlist()
+ if(ids.length<2)return
  const choices=ids.map(id=>[...saved,...originals].find(a=>key(a)===id)).filter(Boolean)
  if(!choices.length)return
  const next=choices[(choices.findIndex(a=>key(a)===key(state))+1)%choices.length]
@@ -88,7 +94,7 @@ function rotate(){
  },Math.max(1,+localStorage['minutes'+monitor]||15)*60000)
 }
 window.addEventListener('storage',e=>{
- if(e.key==='rotate'+monitor&&wall)rotate()
+ if(wall&&['rotate'+monitor,'minutes'+monitor,'playlist'+monitor,'saved'].includes(e.key))rotate()
  if(e.key==='live'+monitor&&!wall){applied=savedFor();if(page==='Home'&&applied)openScene(applied)}
 })
 function theme(){
@@ -100,11 +106,16 @@ let workshopTest=false
 let workshopURL='http://127.0.0.1:43822',gallery=[],loadedGallery=false
 const localPosts=()=>JSON.parse(localStorage.posts||'[]')
 async function submitLocal(){
+ if(!ready)return toast('Wait for the scene to load.')
+ const current=state
+ const preview=thumb()
  const blob=await pack()
+ if(current!==state)return
  if(blob.size>33554432)throw Error('32 MiB scene limit')
  const id=crypto.randomUUID()
  await E.asset(id,blob)
- localStorage.posts=JSON.stringify([{id,name:state.name,bytes:blob.size,thumb:thumb(),pending:true},...localPosts()])
+ localStorage.posts=JSON.stringify([{id,name:current.name,bytes:blob.size,thumb:preview,pending:true},...localPosts()])
+ if(current!==state)return
  page='Discover';favorites=false;draw();toast('Added to your local review queue.')
 }
 async function localAction(k){
@@ -161,21 +172,26 @@ function libraryTools(){
  return '<div class="filters"><select id="filter">'+options(['All','3D','Video','Image'],filter)+'</select><select id="folder">'+options(['Collections',...new Set(saved.map(a=>a.collection).filter(Boolean))],folder||'Collections')+'</select><select id="sort">'+options(['Recent','A–Z'],sorting)+'</select><input id="cols" aria-label="Grid columns" type="range" min="2" max="5" value="'+columns+'"></div>'
 }
 async function pack(){
- let parts=[],manifest={scene:{...state},files:[]}
- const a=manifest.scene;a.widgets=a.widgets.filter(w=>w.type!=='Launcher')
+ let parts=[],manifest={scene:structuredClone(state),files:[]}
+ const a=manifest.scene
+ a.name=(a.name.trim()||'Untitled scene').slice(0,80)
+ a.widgets=a.widgets.filter(w=>w.type!=='Launcher')
  for(const k of ['id','thumb','city','weatherText','note','sourceLayer'])delete a[k]
  for(const k of ['model','bg','layer']){
  if(typeof a[k]!=='string'||['fox','pip'].includes(a[k]))continue
  const f=await E.asset(a[k]);parts.push(f);manifest.files.push({k,size:f.size,type:f.type})
  }
+ validatePackage(a,manifest.files,parts.reduce((n,f)=>n+f.size,0))
  const header=new TextEncoder().encode(JSON.stringify(manifest))
+ if(header.length>200000)throw Error('The scene metadata exceeds 200 KB.')
  return new Blob(['AURA2',new Uint32Array([header.length]),header,...parts])
 }
 async function unpack(file){
  if(await file.slice(0,5).text()!=='AURA2')throw Error('Not an Aura 2 package')
  let len=new DataView(await file.slice(5,9).arrayBuffer()).getUint32(0,true)
- if(len>200000)throw Error('Invalid scene metadata')
+ if(len>200000||9+len>file.size)throw Error('Invalid scene metadata')
  const {scene:a,files}=JSON.parse(await file.slice(9,9+len).text())
+ validatePackage(a,files,file.size-9-len)
  const out={...preset('Imported scene',0),...defaults,bgName:'',modelName:'',video:false}
  for(const k of Object.keys(out)){
  const val=a[k]
@@ -316,13 +332,17 @@ setInterval(clock,10000)
 function draw(){
  if(wall)return
  list=filterList();theme()
- document.body.append(stage);main.innerHTML=page==='Studio'?studio():showMenu(page)+'<section><div class="header"><h1>'+ (page==='Home'?('Good '+(new Date().getHours()<12?'morning':new Date().getHours()<18?'afternoon':'evening')):favorites?'Favorites':page)+'</h1><input id="search" placeholder="Search wallpapers" value="'+esc(search)+'"></div>'+content()+'</section>'
- $('.mount')?.prepend(stage);clock()
- if(state.video&&playing&&$('.mount'))E.pause(false)
+ const fullscreen=document.body.classList.contains('full')
+ if(!fullscreen)document.body.append(stage)
+ main.innerHTML=page==='Studio'?studio():showMenu(page)+'<section><div class="header"><h1>'+ (page==='Home'?('Good '+(new Date().getHours()<12?'morning':new Date().getHours()<18?'afternoon':'evening')):favorites?'Favorites':page)+'</h1><input id="search" placeholder="Search wallpapers" value="'+esc(search)+'"></div>'+content()+'</section>'
+ const mount=$('.mount')
+ if(!fullscreen)mount?.prepend(stage)
+ clock()
+ if(state.video&&ready)E.pause(!playing||(!mount&&!fullscreen))
  if($('#results')&&!list.length)$('#results').innerHTML='<br><p>No wallpapers here yet.</p>'
 }
 async function openScene(a){
- let v=++version;ready=false;state=structuredClone({...defaults,...a});at=0;widgetIndex=0;playing=true;E.pause(false);draw();features();weather();rotate()
+ let v=++version;ready=false;state=structuredClone({...defaults,...a});at=0;widgetIndex=0;playing=true;draw();features();weather();rotate()
  try{await E.load(state);if(v!==version)return;ready=true;draw();if(wall)send('loaded')}
  catch(e){if(v===version)error(e)}
 }
@@ -338,7 +358,7 @@ function thumb(){
  let im=$('#atlas')
  if(im?.naturalWidth)ctx.drawImage(im,state.bg%2*im.width/2,Math.floor(state.bg/2)*im.height/2,im.width/2,im.height/2,0,0,360,202)
  }else if(state.video)ctx.drawImage($('video'),0,0,360,202)
- else if(photo?.naturalWidth)ctx.drawImage(photo,0,0,360,202)
+ else if(E.backgroundPhoto())ctx.drawImage(E.backgroundPhoto(),0,0,360,202)
  function layerThumb(){
  if(!state.layer)return
  ctx.save();ctx.globalAlpha=state.lopacity/100
@@ -352,16 +372,18 @@ function thumb(){
  ctx.drawImage($('#fx'),0,0,360,202)
  return c.toDataURL('image/jpeg',.79)
 }
-let photo
 const atlas=new Image();atlas.id='atlas';atlas.hidden=true;atlas.src='skies.png';document.body.append(atlas)
 async function save(){
  if(!ready)return toast('Wait for a valid scene to finish loading.')
- state.name=state.name.trim()||'Untitled scene'
- if(typeof state.bg==='string'&&!state.video){photo=new Image();photo.src=await E.url(state.bg);await photo.decode()}
- state.id ||= crypto.randomUUID()
- state.thumb=thumb()
- let next=[{...state},...saved.filter(a=>a.id!==state.id)]
- localStorage.saved=JSON.stringify(next);saved=next;draw();toast('Saved to Library')
+ const entry=structuredClone(state)
+ entry.name=(entry.name.trim()||'Untitled scene').slice(0,80)
+ entry.id ||= crypto.randomUUID()
+ entry.thumb=thumb()
+ const next=[entry,...saved.filter(a=>a.id!==entry.id)]
+ localStorage.saved=JSON.stringify(next)
+ saved=next
+ Object.assign(state,{id:entry.id,thumb:entry.thumb,name:entry.name})
+ draw();toast('Saved to Library')
 }
 let masking=false
 async function matte(){
@@ -409,7 +431,12 @@ async function act(k){
  if(k==='submitLocal')return submitLocal()
  if(/^(review|approve|archive):/.test(k))return localAction(k)
  if(k==='submit'||k==='browse'||k.startsWith('download:'))return workshopTask(k)
- if(k.startsWith('item'))return navigate('Library',list[+k.slice(4)])
+ if(k.startsWith('item')){
+ const choice=list[+k.slice(4)]
+ if(!choice)return
+ page='Library'
+ return openScene(choice)
+ }
  if(k.startsWith('bg')){panel='Background';return openScene({...state,bg:+k.slice(2),bgName:null,video:false})}
  if(k.startsWith('demo:'))return navigate('Studio',catalog[+k.slice(5)])
  if(k.startsWith('theme'))return navigate('Studio',saved[+k.slice(5)])
@@ -418,7 +445,7 @@ async function act(k){
  widgetIndex=state.widgets.findIndex(a=>a.type===type)
  if(widgetIndex<0){
  widgetIndex=state.widgets.length
- state.widgets.push({type,x:22+Math.floor(widgetIndex/4)*53,y:16+widgetIndex%4*21,size:100,opacity:95})
+ state.widgets.push({type,x:20+Math.floor(widgetIndex/3)*30,y:18+widgetIndex%3*32,size:100,opacity:95})
  }
  features();return draw()
  }
@@ -458,6 +485,7 @@ async function act(k){
  case 'copy':delete state.id;state.name+=' copy';return save()
  case 'keyframe':{
  if(playing)scrub(E.time()/state.duration%1)
+ if(state.keys.length>=300&&!state.keys.some(a=>Math.abs(at-a.at)<=.001))return toast('This timeline already has 300 keyframes.')
  state.keys=state.keys.filter(a=>Math.abs(at-a.at)>.001)
  state.keys.push({at,...Object.fromEntries(fields.map(k=>[k,state[k]]))})
  state.keys.sort((a,b)=>a.at-b.at);return draw()
@@ -482,10 +510,13 @@ async function act(k){
  case 'fox':panel='Animation';return openScene({...state,model:'fox',modelName:'Fox.glb',clip:0,yaw:-53,scale:115})
  case 'remove':return openScene({...state,model:null})
  case 'reset':Object.assign(state,{x:0,y:0,pitch:0,yaw:0,scale:100});return draw()
- case 'play':playing=!playing;if(playing)E.seek(null);E.pause(!playing);return draw()
- case 'restart':E.playClip();playing=true;E.pause(false);return draw()
+ case 'play':
+ if(playing)scrub(E.time()/state.duration%1)
+ else{playing=true;E.seek(null);E.pause(false)}
+ return draw()
+ case 'restart':at=0;E.seek(0);E.seek(null);E.playClip();playing=true;E.pause(false);return draw()
  case 'save':return save()
- case 'full':document.body.append(stage);document.body.classList.add('full');return toast('Click or press Esc to return')
+ case 'full':document.body.append(stage);document.body.classList.add('full');if(state.video)E.pause(!playing);return toast('Click or press Esc to return')
  case 'fav':{let id=key(state);fav=fav.includes(id)?fav.filter(a=>a!==id):[...fav,id];localStorage.fav=JSON.stringify(fav);return draw()}
  case 'delete':if(confirm('Remove this saved scene from your library?')){saved=saved.filter(a=>a.id!==state.id);localStorage.saved=JSON.stringify(saved);return act('Library')}break
  case 'apply':if(!ready)return toast('Load a valid scene first.');localStorage['rotate'+monitor]='no';return applyScene(state)
@@ -513,13 +544,22 @@ main.oninput=e=>{
  if(a.id==='folder'){folder=a.value==='Collections'?'':a.value;return draw()}
  if(a.id==='sort'){sorting=a.value;return draw()}
  if(a.id==='cols'){columns=+a.value;$('#results').style.setProperty('--columns',columns);return}
- if(a.id==='search'){search=a.value;page='Library';draw();$('#search').focus();return}
+ if(a.id==='search'){
+ const position=a.selectionStart
+ search=a.value;page='Library';draw()
+ $('#search').focus();$('#search').setSelectionRange(position,position)
+ return
+ }
  if(a.id==='title'){state.name=a.value;return}
  if(!k)return
  state[k]=a.type==='checkbox'?a.checked:typeof state[k]==='number'?+a.value:a.value
  if(a.type==='range')a.previousElementSibling.textContent=a.value+a.dataset.unit
  if(k==='reactive'||k==='autoPause')features()
- if(k==='volume'&&state.video){$('video').muted=!state.volume;$('video').play().catch(error)}
+ if(k==='duration'&&!playing){
+ scrub(at)
+ $('#stamp').textContent=(at*state.duration).toFixed(1)+' s'
+ }
+ if(k==='volume'&&state.video){$('video').muted=!state.volume;if(playing)$('video').play().catch(error)}
  if(k==='clip'||k==='loop')E.playClip()
 }
 function exitFull(){if(document.body.classList.contains('full')){document.body.classList.remove('full');draw()}}
@@ -591,8 +631,133 @@ bridge.addEventListener('message',e=>{
 if(wall){document.body.className='wall';await openScene(pending())}
 else{await navigate('Home',state);send('ready')}
 requestAnimationFrame(E.frame)
+async function regressions(wait){
+ const failures=[]
+ let total=0
+ const check=(pass,name)=>{total++;if(!pass)failures.push(name)}
+ const input=(selector,value)=>{
+ const el=$(selector)
+ el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}))
+ }
+ await act('Library')
+ input('#search','Fox')
+ input('#search','Neon')
+ await act('item0')
+ check(search==='Neon'&&list.length===1&&state.name==='Neon District','selection loses search')
+ await act('Library');await act('fav');await act('Favorites')
+ if(list.length)await act('item0')
+ check(favorites,'selection leaves favorites')
+ await act('Studio');await act('Timeline')
+ input('#seek',500)
+ await act('restart');const start=E.time();await wait(320)
+ check(E.time()>start,'restart after seek stays frozen')
+ await act('Timeline');await act('play')
+ check(Math.abs(at-E.time()/state.duration%1)<.01,'pause playhead mismatch')
+ await act('Widgets')
+ for(const type of widgetKinds)await act('add:'+type)
+ check(state.widgets.every(w=>w.x>=0&&w.x<=100&&w.y>=0&&w.y<=100),'widget placed off screen')
+ state.note='private';state.city='private';state.volume=40;state.reactive=true
+ const packed=await pack(),restored=await unpack(packed)
+ check(!restored.note&&!restored.city&&!restored.volume&&!restored.reactive&&!restored.widgets.some(w=>['Music','Weather','Launcher','Visualizer'].includes(w.type)),'export privacy')
+ const rejects=async file=>{try{await unpack(file);return false}catch{return true}}
+ const fixture=(scene,files=[],tail='')=>{
+ const chunk=new TextEncoder().encode(JSON.stringify({scene,files}))
+ return new Blob(['AURA2',new Uint32Array([chunk.length]),chunk,tail])
+ }
+ check(await rejects(new Blob([packed,'extra'])),'trailing package data')
+ check(await rejects(fixture({name:'truncated'},[{k:'layer',size:9,type:'image/png'}],'x')),'short asset')
+ check(await rejects(fixture({name:'bad',zoom:0})),'zero zoom')
+ check(await rejects(fixture({name:'bad',bg:12})),'unknown background')
+ check(await rejects(fixture({name:'bad',keys:[{at:1}]})),'incomplete keyframe')
+ check(await rejects(fixture({name:'bad',widgets:[{type:'Notes',x:150,y:0}]})),'invalid widget')
+ check(await rejects(fixture({name:'bad',video:true})),'missing video')
+ localStorage.playlist0=JSON.stringify(['removed',key(fox),key(fox)])
+ check(playlist().length===1&&playlist()[0]===key(fox),'playlist keeps deleted or duplicate IDs')
+ localStorage.removeItem('playlist0')
+ await navigate('Studio',fox)
+ await act('add:Clock');await act('add:Calendar');await act('dropWidget')
+ check(state.widgets.length===1&&state.widgets[0].type==='Clock','widget removal')
+ await act('full');exitFull()
+ check(stage.parentElement===document.querySelector('.mount'),'preview restore')
+ await navigate('Studio',fox)
+ await act('Timeline');scrub(.5);await act('keyframe');state.x=11;await act('keyframe')
+ check(state.keys.length===1&&state.keys[0].x===11,'duplicate frame replacement')
+ const {testMovie}=await import('./test-video.mjs')
+ await act('new')
+ await pick(false,testMovie())
+ const movie=$('video')
+ await wait(250)
+ check(ready&&movie.videoWidth===96&&movie.currentTime>0&&!movie.paused,'video import and autoplay')
+ await act('play');await wait(80)
+ check(movie.paused,'pause video')
+ await act('play');await wait(100)
+ await act('full');await wait(140)
+ check(!movie.paused&&stage.clientWidth===innerWidth,'video in full preview')
+ draw();await wait(80)
+ check(stage.clientWidth===innerWidth,'preview survives redraw')
+ exitFull()
+ await act('Settings');await wait(130)
+ check(movie.paused,'hidden video still playing')
+ await act('Widgets');await wait(150)
+ check(!movie.paused,'restore hidden video')
+ await act('Timeline');input('#seek',350)
+ input('[data-key="duration"]',20)
+ check(E.time()===7&&$('#stamp').textContent==='7.0 s','duration change leaves stale playhead')
+ await act('Audio');input('[data-key="volume"]',1);await wait(120)
+ check(movie.paused,'volume unpauses video')
+ await navigate('Studio',fox)
+ await Promise.all([openScene(pip),openScene(fox),openScene(originals[0])])
+ check(ready&&!state.model&&!E.isAvatar()&&!E.clips().length,'stale model after rapid selection')
+ await navigate('Library',originals[0]);input('#search','Ne')
+ const searchBox=$('#search');searchBox.setSelectionRange(1,1)
+ searchBox.dispatchEvent(new Event('input',{bubbles:true}))
+ check($('#search').selectionStart===1,'search caret')
+ for(const name of ['Midnight','Light','OLED']){
+ await act('Settings');input('#appearance',name)
+ check(document.body.dataset.theme===name,'theme '+name)
+ }
+ localStorage.removeItem('theme')
+ await navigate('Studio',fox)
+ await act('Animation')
+ input('[data-key="clip"]',2)
+ check(state.clip===2,'clip selector')
+ input('[data-key="speed"]',1.5)
+ check(state.speed===1.5,'speed control')
+ await act('Background')
+ input('#collection','Motion')
+ check(state.collection==='Motion','collection input')
+ await act('Timeline');scrub(0);state.y=10;await act('keyframe')
+ scrub(.5);state.y=30;await act('keyframe')
+ check(sample(state,.25).y===20&&sample(state,.95).y===30,'timeline bounds')
+ await act('cut:0');check(state.keys.length===1&&state.keys[0].at===.5,'delete keyframe')
+ await act('full');document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))
+ check(!document.body.classList.contains('full'),'Escape closes preview')
+ // A local post must show its own image even if a different photo was saved last.
+ const swatch=document.createElement('canvas')
+ swatch.width=swatch.height=32
+ const paint=swatch.getContext('2d')
+ async function loadPhoto(color){
+ paint.fillStyle=color;paint.fillRect(0,0,32,32)
+ await pick(false,new File([await new Promise(done=>swatch.toBlob(done))],'photo.png',{type:'image/png'}))
+ }
+ await act('new');state.fx='None'
+ await loadPhoto('red');await save()
+ await act('new');state.fx='None'
+ await loadPhoto('blue');await submitLocal()
+ const preview=new Image();preview.src=localPosts()[0].thumb;await preview.decode()
+ paint.drawImage(preview,0,0,32,32)
+ const pixel=paint.getImageData(15,15,1,1).data
+ check(pixel[2]>210&&pixel[0]<40,'local post thumbnail reused another image')
+ localStorage.removeItem('posts');localStorage.removeItem('saved');saved=[]
+ localStorage.removeItem('fav');fav=[]
+ await navigate('Studio',fox)
+ if(failures.length)throw Error(failures.length+'/'+total+' regressions: '+failures.join(', '))
+ return total
+}
 if(test){
  const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+ const regressionsPassed=await regressions(wait)
+ await navigate('Home',originals[0])
  await wait(450);send('homeShot');await wait(550);await act('Studio');await wait(700)
  const file=new File([await (await fetch('Fox.glb')).arrayBuffer()],'Fox.glb')
  await E.asset('testModel',file)
@@ -652,7 +817,7 @@ if(test){
  $('aside').hidden=true;send('avatarShot');await wait(500)
  await navigate('Studio',orig)
  await wait(1000);$('aside').hidden=true;await wait(150)
- localStorage.pending0=JSON.stringify(state);send('pass '+(workshopTest?'workshop ':'')+'AI timeline widgets layer package OBJ VRM '+(response.ok?'FBX ':'')+E.clips().join(', '))
+ localStorage.pending0=JSON.stringify(state);send('pass '+regressionsPassed+' regressions '+(workshopTest?'workshop ':'')+'AI timeline widgets layer package OBJ VRM '+(response.ok?'FBX ':'')+E.clips().join(', '))
 }
 
 
