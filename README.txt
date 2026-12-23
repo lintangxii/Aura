@@ -1,4 +1,4 @@
-﻿AURA   /   0.2   •   Windows x64 preview
+﻿AURA   /   0.3   •   Windows x64 preview
 
 Run Aura.exe from the extracted Aura folder. Keep the DLLs and ui folder with it.
 Requires .NET Framework 4.8, Edge WebView2 Runtime and WebGL 2 for 3D.
@@ -44,7 +44,7 @@ STUDIO
 • Camera includes mouse parallax, a local time brightness cycle, a soft
   contact shadow, outline glow and light tint sampled when loading a scene.
 • Widgets are part of the wallpaper. Drag in Studio, then adjust size or
-  opacity. Desktop clicks go through to Windows. Use Studio to edit notes
+  opacity. Only the separate Launcher dock accepts desktop clicks. Use Studio to edit notes
   and operate the current Windows media session, including compatible
   Spotify sessions. GPU readings are an estimate based on 3D engine counters
   and may be absent. Music shows the track title and artist when available.
@@ -66,7 +66,7 @@ Discover is a local gallery. Use Library → Export .aura and Discover →
 Import .aura to exchange scenes. Only import trusted packages. Share only
 assets you have permission to distribute. Packages include your models,
 images and videos, filenames and scene settings. Exports omit note text,
-weather city and cached weather. Imports disable audio response, sound,
+weather city, launcher choices and cached weather. Imports disable audio response, sound,
 music, visualizer and weather until enabled again.
 Weather is optional. Updating a city sends the city to Open-Meteo geocoding
 and coordinates to Open-Meteo weather. Saved weather widgets refresh when
@@ -77,12 +77,40 @@ Aura scenes. Removing a library entry does not purge imported media.
 Export valuable scenes before resetting the profile. Library thumbnail
 storage is limited by the browser's local storage quota.
 
+NEW IN 0.3
+• Physics adds a cape and hair ribbons to an upright model. Use Pip as a
+  starting point. Adjust attachment height, size, damping and wind. These
+  are procedural meshes with simple body collision shapes. Clipping may
+  occur. Existing VRM spring chains are still supported separately.
+• Layers → Add image → AI cutout runs a local U²-Net model on a still
+  image. Restore original before saving to undo. Background → Lift subject
+  makes a cutout of an imported image over Midnight Bloom. Results vary
+  with contrast and subject boundaries. Output is capped at 4096 px.
+• Widgets → Launcher → Choose local apps selects up to six .exe files.
+  Drag the preview to move the dock. Apply and focus the desktop to see
+  native buttons. They hide when you focus another app. Buttons use fixed
+  sizes. Default apps are Notepad and Calculator. Choices are local at
+  %LOCALAPPDATA%\AuraWall\launchers.txt and never exported.
+• Library → Submit locally stores a snapshot in Discover for local review.
+  Open to inspect or Approve to list it. Unlist moves it back to review.
+  No internet or extra install is needed. For a separate local catalog,
+  start workshop/start.cmd with Node.js 22+ and select Discover → Browse.
+  This enables Library → Send to local server. In the workshop folder run
+  node server.mjs queue and node server.mjs approve ID to review and list
+  submissions. The server listens on 127.0.0.1:43822 only. Stop with Ctrl+C.
+  Packages in workshop/workshop-data are accessible to local processes.
+• Spotify is optional. Register a Spotify developer app with redirect URI
+  http://127.0.0.1:43821/aura and enable the Web API. Enter only its public
+  client ID in Settings, select Connect Spotify and sign in via your browser.
+  Add Music in Widgets to see track information and control an active player.
+  Spotify account access and playback restrictions apply. A Premium account
+  may be required. The public ID is remembered. OAuth tokens live in memory
+  during this session. Disconnect to return to Windows media controls.
+  https://developer.spotify.com/dashboard
+
 LIMITS
-No hosted workshop, standalone clickable desktop app launchers, direct
-Spotify account integration, automatic subject segmentation, full cloth
-solver, custom shader editor or general 3D modeling/rigging tools.
-Spring simulation is for existing VRM spring chains. Image layers use
-color keying. Background lighting is an approximation. The desktop host
+No public hosting, arbitrary garment rigging, mesh self-collision, custom
+shader editor or general modeling tools. The desktop host
 depends on Windows Explorer's internal wallpaper layer.
 
 BUILD AND TEST
@@ -97,6 +125,9 @@ are under %TEMP%\AuraTestView. The optional FBX test runs if a local test
 fixture named bunny.fbx is present under ui. It is not distributed.
 
 CREDITS
+U²-Net small model by Qin et al. from https://github.com/danielgatis/rembg/releases/tag/v0.0.0
+https://github.com/xuebinqin/U-2-Net (U2NET-license.txt)
+ONNX Runtime Web 1.20.1 (ONNX-license.txt and ONNX-notices.txt)
 Three.js r180 (Three-LICENSE.txt), fflate (fflate-license.txt), pixiv
 three-vrm 3.4.2 (VRM-LICENSE.txt), NAudio 1.10.0 (audio-license.txt),
 WebView2 SDK 1.0.2903.40 (LICENSE.txt, NOTICE.txt).

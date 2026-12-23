@@ -113,3 +113,4 @@ section .split>.panel button[data-act=edit]{width:100%}
 #props .row{flex-wrap:wrap}
 @media(max-width:1160px){.studio>.row #title{width:170px!important}.hero .row{flex-wrap:wrap}}
 @media(max-width:960px){.hero .row{gap:5px}.hero{padding:14px}.hero .row button{font-size:12px}.hero #monitor{width:169px}}
+.post{width:124px;aspect-ratio:16/9;border-radius:9px} .studio .nav.panel{scrollbar-width:thin} #client{margin:9px 0}

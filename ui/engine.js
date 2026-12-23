@@ -1,3 +1,5 @@
+import {Garments} from './simulation.js'
+let garments
 import * as T from 'three'
 import {avatar,decode,widgets,stats,sample} from './motion.js'
 let vrm=null,level=0,scrub=null
@@ -105,6 +107,7 @@ function release(o){
 }
 export async function load(state){
  const id=++generation;s=state;t=0
+ garments?.dispose();garments=null
  if(pivot){release(pivot);pivot.clear();renderer.clear()}
  mixer=null;action=null;animations=[];vrm=null;scrub=null
  video.pause();video.removeAttribute('src');video.load();video.style.display='none'
@@ -143,7 +146,7 @@ export async function load(state){
  const offset=new T.Group()
  offset.add(obj);offset.position.copy(box.getCenter(new T.Vector3())).negate()
  const scaled=new T.Group();scaled.scale.setScalar(factor);scaled.add(offset);pivot.add(scaled)
- vrm=gltf.vrm;animations=gltf.animations;mixer=new T.AnimationMixer(obj);playClip()
+ vrm=gltf.vrm;garments=new Garments(scene,pivot,vrm);animations=gltf.animations;mixer=new T.AnimationMixer(obj);playClip()
 }
 const dots=Array.from({length:150},()=>[Math.random(),Math.random(),Math.random()])
 function effects(w,h){
@@ -230,6 +233,7 @@ export function frame(now){
  pivot.rotation.set(a.pitch*Math.PI/180+(s.follow?py*.23:0),a.yaw*Math.PI/180+(s.motion==='Spin'?t*.7:s.motion==='Sway'?.38*Math.sin(t):0)+(s.follow?px*.6:0),0)
  pivot.scale.setScalar(a.scale/100*(s.motion==='Pulse'?1+.05*Math.sin(t*3):1)*(1+beat*.1))
  el('gl').style.filter=s.glow?'drop-shadow(0 0 '+s.glow+'px '+s.tint+')':'none'
+ garments?.update(s,dt*s.speed,t)
  renderer.render(scene,camera)
  }
  effects(w,h)

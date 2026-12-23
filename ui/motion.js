@@ -79,7 +79,7 @@ export function widgets(s,w,h,level,stamp){
  if(stamp-now<80)return
  now=stamp
  const date=new Date()
- let enabled=s.widgets||[]
+ let enabled=(s.widgets||[]).filter(a=>a.type!=='Launcher'||location.search!=='?wall')
  for(const el of [...overlay.children])if(!enabled.some(a=>a.type===el.dataset.type))el.remove()
  for(const a of enabled){
  let el=[...overlay.children].find(n=>n.dataset.type===a.type)
@@ -89,6 +89,7 @@ export function widgets(s,w,h,level,stamp){
  }
  el.style.cssText='left:'+a.x+'%;top:'+a.y+'%;opacity:'+a.opacity/100+';font-size:'+Math.max(6,h*a.size/4100)+'px;color:'+s.ink
  const options={
+ Launcher:'◆  '+(stats.apps||'notepad · calc'),
  Clock:date.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:s.clock12}),
  Calendar:date.toLocaleDateString([],{weekday:'long',month:'short',day:'numeric'}),
  System:'CPU  '+stats.cpu+'%  '+(stats.gpu&&stats.gpu!=='-'?'GPU  '+stats.gpu+'%  ':'')+'RAM  '+stats.ram+'%',

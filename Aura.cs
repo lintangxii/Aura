@@ -33,6 +33,7 @@ class Aura : Form {
     WebView2 view=new WebView2();
     class Surface {
         public Form desk;
+        public DockBar dock;public int dockX,dockY;
         public WebView2 live;
         public Rectangle bounds;
         public bool paused, sleeping, loading, audio, music, metrics, autoPause=true;
@@ -44,6 +45,7 @@ class Aura : Form {
     MMDeviceEnumerator devices;
     MMDevice endpoint;
     GlobalSystemMediaTransportControlsSessionManager sessions;
+    Spotify spotify=new Spotify();
     bool reading;
     string title="";
     Timer meter=new Timer { Interval=1000 };
@@ -95,6 +97,7 @@ class Aura : Form {
         if(reading || !surfaces.Values.Any(a=>a.music)&&!previewMusic)return;
         reading=true;
         try {
+            if(spotify.Connected){await spotify.Update(null);title=spotify.Song;return;}
             if(sessions==null)sessions=await Finish(GlobalSystemMediaTransportControlsSessionManager.RequestAsync());
             var active=sessions.GetCurrentSession();
             if(active==null)title="";
@@ -135,7 +138,7 @@ class Aura : Form {
             Resize+=delegate{if(WindowState==FormWindowState.Minimized && surfaces.Count>0) Hide();};
         }
         timer.Tick+=Tick;timer.Start();meter.Tick+=Stats;meter.Start();
-        FormClosing+=delegate{timer.Stop();meter.Stop();Stop();if(endpoint!=null)endpoint.Dispose();if(devices!=null)devices.Dispose();if(tray!=null)tray.Dispose();};
+        FormClosing+=delegate{timer.Stop();meter.Stop();spotify.Close();Stop();if(endpoint!=null)endpoint.Dispose();if(devices!=null)devices.Dispose();if(tray!=null)tray.Dispose();};
     }
     void Restore(){Show();WindowState=FormWindowState.Normal;Activate();}
     async System.Threading.Tasks.Task Init(WebView2 v,string query){
@@ -154,7 +157,7 @@ class Aura : Form {
             string msg=e.TryGetWebMessageAsString();
             Surface surface=surfaces.Values.FirstOrDefault(a=>a.live==v);
             if(test){
-                if(msg=="ready")Setup();
+                if(msg=="ready"){Setup();if(Environment.GetCommandLineArgs().Contains("--workshop-test"))Post("test-workshop");}
                 if(msg=="homeShot"||msg=="libraryShot"||msg=="avatarShot"||msg=="widgetsShot"){
                     using(var output=File.Create(Path.Combine(testPath,msg+".png")))await c.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,output);
                     return;
@@ -180,6 +183,10 @@ class Aura : Form {
                     Stop();Close();return;
                 }
                 if(msg.StartsWith("pass")){
+                    using(var bar=new DockBar(Screen.PrimaryScreen.Bounds,40,50)){
+                        if(bar.Controls.Count<1 || !Screen.PrimaryScreen.Bounds.Contains(bar.Bounds))throw new Exception("Dock layout failed");
+                    }
+                    msg+=" dock-layout";
                     using(var stream=File.Create(Path.Combine(testPath,"studio.png")))await c.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,stream);
                     File.WriteAllText(Path.Combine(testPath,"pass.txt"),msg);await Apply();
                 }
@@ -190,6 +197,14 @@ class Aura : Form {
                 if(msg=="apply")await Apply();
                 if(msg=="stop")Remove(selected);
                 if(msg=="toggle"){Surface a;if(surfaces.TryGetValue(selected,out a)){a.paused=!a.paused;Sync(a);Status();}}
+                if(msg=="dock-list")Post("apps "+DockBar.Names());
+                if(msg=="dock-pick"){
+                    try{
+                        DockBar.Choose(this);
+                        foreach(var screen in surfaces.Values)if(screen.dock!=null)DockAt(screen,screen.dockX,screen.dockY);
+                        Post("apps "+DockBar.Names());
+                    }catch(Exception ex){Fail(ex.Message);}
+                }
                 if(msg=="ready"){
                     Setup();
                     if(check){
@@ -205,6 +220,15 @@ class Aura : Form {
                         else k.DeleteValue("AuraWall",false);
                     }}catch(Exception ex){Fail(ex.Message);}Setup();
                 }
+                if(msg.StartsWith("spotify ")){
+                    try{
+                        if(msg=="spotify disconnect"){spotify.Close();spotify=new Spotify();title="";Post("spotify disconnected");}
+                        else{await spotify.Connect(msg.Substring(8));Post("spotify connected");}
+                    }catch(Exception ex){Post("spotify error "+ex.Message);}
+                }
+                if(msg.StartsWith("player ")&&spotify.Connected){
+                    try{await spotify.Update(msg.Substring(7));}catch(Exception ex){Fail(ex.Message);}return;
+                }
                 if(msg.StartsWith("player ")&&sessions!=null){
                     try{var player=sessions.GetCurrentSession();if(player!=null){
                         if(msg=="player next")await Finish(player.TrySkipNextAsync());
@@ -213,6 +237,10 @@ class Aura : Form {
                     }}catch(Exception ex){Fail(ex.Message);}
                 }
             }else if(surface!=null){
+                if(msg.StartsWith("dock ")){
+                    var coords=msg.Split(' ');int x,y;
+                    if(coords.Length==3&&int.TryParse(coords[1],out x)&&int.TryParse(coords[2],out y))DockAt(surface,x,y);
+                }
                 if(msg.StartsWith("features ")){surface.audio=msg.Contains("audio");surface.music=msg.Contains("music");surface.metrics=msg.Contains("metrics");surface.autoPause=!msg.Contains("always");}
                 if(msg=="loaded"){surface.loading=false;Status();Sync(surface);}
                 if(msg.StartsWith("fail")){Remove(surfaces.First(pair=>pair.Value==surface).Key);Fail(msg);}
@@ -220,13 +248,18 @@ class Aura : Form {
         };
         if(test){c.NavigationCompleted+=(o,e)=>File.AppendAllText(Path.Combine(testPath,"trace.log"),e.WebErrorStatus.ToString());} if(query!=null)c.Navigate("https://aura.local/index.html"+query);
     }
+    void DockAt(Surface a,int x,int y){
+        if(a.dock!=null){a.dock.Dispose();a.dock=null;}
+        a.dockX=x;a.dockY=y;
+        if(x>=0&&x<=100&&y>=0&&y<=100)a.dock=new DockBar(a.bounds,x,y);
+    }
     void Status(){
         Surface a;Post("status "+selected+" "+(!surfaces.TryGetValue(selected,out a)?"off":a.loading?"loading":a.paused?"paused":"active"));
     }
     void Sync(Surface a){if(!a.loading)a.live.CoreWebView2.PostWebMessageAsString(a.paused||a.sleeping?"pause":"play");}
     void Toggle(){bool pause=surfaces.Values.Any(a=>!a.paused);foreach(var a in surfaces.Values){a.paused=pause;Sync(a);}Status();}
     void Remove(int id){
-        Surface a;if(surfaces.TryGetValue(id,out a)){surfaces.Remove(id);a.desk.Dispose();}
+        Surface a;if(surfaces.TryGetValue(id,out a)){surfaces.Remove(id);if(a.dock!=null)a.dock.Dispose();a.desk.Dispose();}
         if(tray!=null)tray.Visible=surfaces.Count>0;
         Status();
     }
@@ -248,6 +281,12 @@ class Aura : Form {
             if(a.loading)continue;
             if(desk.IsDisposed||!desk.IsHandleCreated||GetParent(desk.Handle)==zero){Remove(pair.Key);Restore();continue;}
             Rectangle b=a.bounds;
+            if(a.dock!=null && ticks%3==0){
+                IntPtr foreground=GetForegroundWindow();
+                bool desktop=foreground==FindWindow("Progman",null)||foreground==GetParent(desk.Handle)||FindWindowEx(foreground,zero,"SHELLDLL_DefView",null)!=zero||foreground==a.dock.Handle;
+                if(desktop&&!a.dock.Visible){a.dock.Show();a.dock.BringToFront();}
+                if(!desktop&&a.dock.Visible)a.dock.Hide();
+            }
             if(ticks%15==0){
                 var w=GetForegroundWindow();RectangleEdges r;
                 bool full=a.autoPause&&w!=FindWindow("Progman",null)&&w!=GetParent(desk.Handle)&&FindWindowEx(w,zero,"SHELLDLL_DefView",null)==zero&&GetWindowRect(w,out r)&&r.left<=b.Left&&r.top<=b.Top&&r.right>=b.Right&&r.bottom>=b.Bottom;
