@@ -1,0 +1,10 @@
+﻿Aura.exe
+*.pdb
+*.user
+*.aura
+.env*
+node_modules/
+workshop-data/
+*.log
+.vs/
+Thumbs.db

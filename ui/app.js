@@ -1,0 +1,538 @@
+import * as E from './engine.js'
+const $=q=>document.querySelector(q), all=q=>[...document.querySelectorAll(q)]
+const main=$('main'),stage=$('#stage'),bridge=chrome.webview,send=m=>bridge.postMessage(m)
+const wall=location.search==='?wall',test=location.search==='?test'
+import {fields,sample,statsMessage,stats} from './motion.js'
+const defaults={front:true,keyColor:'#00ff00',tolerance:0,lx:0,ly:0,lsize:100,lopacity:100,matchLight:false,shadow:40,paint:'#ffffff',surface:false,rough:60,metal:0,widgets:[],note:'',ink:'#ffffff',clock12:false,tracking:true,blink:true,physics:true,wind:0,expression:'relaxed',reactive:false,parallax:false,dayNight:false,fit:'cover',volume:0,saturation:100,hue:0,tint:'#ffffff',sun:35,glow:0,keys:[],duration:12,zoom:100,pan:0,city:'',weatherText:'',autoPause:true,collection:''}
+const panels=['Model','Animation','Timeline','Background','Layers','Effects','Widgets','Camera','Audio']
+const widgetKinds=['Clock','Analog','Calendar','System','Notes','Music','Visualizer','Weather']
+let bootSelect=false,widgetIndex=0,at=0,displays=['Primary'],monitor=Number(location.hash.slice(1))||0,boot=false,queue=[],delay=0
+let sorting='Recent',filter='All',folder='',columns=3
+const savedFor=()=>JSON.parse(localStorage['live'+monitor]||'null')
+const pending=()=>JSON.parse(localStorage['pending'+monitor]||localStorage['live'+monitor]||localStorage.pending||'null')
+const liveLabel=()=> 'Display '+(monitor+1)
+const extraPaths={Layers:'M2 8L12 3 22 8 12 13ZM2 12L12 17 22 12M2 16L12 21 22 16',Timeline:'M4 4V20M12 4V20M20 4V20M1 8H7M9 15H15M17 10H23',Widgets:'M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 14H21V21H14Z',Camera:'M2 7H7L9 4H15L17 7H22V20H2ZM16 13A4 4 0 1 1 8 13A4 4 0 1 1 16 13',Audio:'M3 10V14M8 5V19M13 2V22M18 7V17M22 10V14',Settings:'M4 7H20M4 17H20M8 4V10M16 14V20',Themes:'M12 3L22 9 12 15 2 9ZM2 14L12 20 22 14',Discover:'M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M16 8L14 14 8 16 10 10Z'}
+const options=(items,value)=>items.map(v=>'<option '+(v===value?'selected':'')+'>'+esc(v)+'</option>').join('')
+const monitorMenu=()=>'<select id="monitor" aria-label="Target monitor">'+displays.map((d,i)=>'<option value="'+i+'" '+(i===monitor?'selected':'')+'>Display '+(i+1)+' · '+esc(d)+'</option>').join('')+'</select>'
+function features(){
+ const types=state.widgets.map(a=>a.type)
+ send('features '+(state.reactive||types.includes('Visualizer')?'audio ':'')+(types.includes('Music')?'music ':'')+(types.includes('System')?'metrics ':'')+(state.autoPause?'':'always'))
+}
+async function weather(){
+ let a=state
+ if(!a.city||!a.widgets.some(w=>w.type==='Weather'))return
+ try{
+ const geo=await (await fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&name='+encodeURIComponent(a.city))).json()
+ const city=geo.results?.[0];if(!city)throw Error()
+ const data=await (await fetch('https://api.open-meteo.com/v1/forecast?current=temperature_2m&latitude='+city.latitude+'&longitude='+city.longitude)).json()
+ a.weatherText=city.name+'   '+Math.round(data.current.temperature_2m)+'°C · Open-Meteo'
+ }catch{a.weatherText='Weather unavailable'}
+}
+setInterval(weather,1800000)
+function color(k,label){return '<label>'+label+' <input type="color" data-key="'+k+'" value="'+esc(state[k])+'"></label>'}
+function widgetControls(){
+ let a=state.widgets[widgetIndex]
+ const range=(k,name,min,max)=>'<label>'+name+'<output>'+a[k]+'%</output><input type="range" data-widget="'+k+'" min="'+min+'" max="'+max+'" value="'+a[k]+'"></label>'
+ return '<div class="kinds">'+widgetKinds.map(t=>btn('add:'+t,t,'',state.widgets.some(w=>w.type===t)?'on':'')).join('')+'</div><hr>'+(a?
+ '<h3>'+a.type+'</h3><p>Drag on the preview to position.</p>'+range('size','Size',40,180)+range('opacity','Opacity',15,100)+
+ (a.type==='Notes'?'<textarea id="note" maxlength="180" placeholder="Write a note">'+esc(state.note)+'</textarea>':'')+
+ (a.type==='Clock'?check('clock12','12-hour clock'):'')+
+ (a.type==='Music'?row(btn('prev','⏮'),btn('toggleMedia','Play / pause'),btn('next','⏭')):'')+
+ (a.type==='Weather'?'<p>Send city to Open-Meteo for local temperature.</p><input id="city" placeholder="City" value="'+esc(state.city)+'">'+btn('forecast','Update'):'')+
+ color('ink','Widget color')+'<br>'+btn('dropWidget','Remove '+a.type):'<p>Select a widget above to add it to this scene.</p>')
+}
+function timeline(){
+ return '<p>Pause at a time, adjust the model or camera, then add a keyframe.</p>'+slider('duration','Loop length',2,60,1,' s')+
+ '<label>Playhead <output id="stamp">'+(at*state.duration).toFixed(1)+' s</output><input type="range" id="seek" min="0" max="1000" value="'+at*1000+'"></label>'+
+ btn('keyframe','Set keyframe','Plus','primary')+'<hr>'+state.keys.map((a,i)=>row(btn('seek:'+i,(a.at*state.duration).toFixed(1)+' s'),'<small>'+a.x+', '+a.y+' · '+a.scale+'%</small>',fill,btn('cut:'+i,'×'))).join('')+
+ '<br>'+btn('replay','Play timeline','Animation')
+}
+function scrub(p){
+ at=p;playing=false;E.pause(true);E.seek(p*state.duration)
+ const pose=sample(state,p)
+ for(const f of fields)state[f]=Math.round(pose[f])
+}
+function refreshTimeline(){
+ if(!$('#seek')||!playing)return
+ at=(E.time()/state.duration)%1
+ $('#seek').value=at*1000;$('#stamp').textContent=(at*state.duration).toFixed(1)+' s'
+}
+setInterval(refreshTimeline,80)
+function settings(){
+ return '<div class="prefs"><div class="panel"><h2>Desktop</h2><label>Target display'+monitorMenu()+'</label><br>'+controls()+
+ '<label><input type="checkbox" id="boot" '+(boot?'checked':'')+'> Launch Aura at sign-in</label><p>Restores saved display assignments.</p><hr><h2>Appearance</h2><label>Interface<select id="appearance">'+options(['Midnight','OLED','Light'],localStorage.theme||'Midnight')+'</select></label><label>Accent <input type="color" id="accent" value="'+(localStorage.accent||'#c79aff')+'"></label><label><input type="checkbox" id="match" '+(localStorage.match==='yes'?'checked':'')+'> Match scene accent</label></div>'+
+ '<div class="panel"><h2>Playlist</h2><p>Pick wallpapers in playback order. Starts on '+liveLabel()+'.</p><label>Minutes per wallpaper<input type="number" id="minutes" min="1" max="1440" value="'+(localStorage['minutes'+monitor]||15)+'"></label><br>'+row(btn('rotate','Start rotation','Animation','primary'),btn('noRotate','Stop'))+'<hr>'+[...saved,...originals].map((a,i)=>'<label><input type="checkbox" data-playlist="'+i+'" '+(playlist().includes(key(a))?'checked':'')+'> '+esc(a.name)+'</label>').join('')+'</div></div>'
+}
+const playlist=()=>JSON.parse(localStorage['playlist'+monitor]||'[]')
+function rotate(){
+ clearTimeout(delay)
+ if(!wall||localStorage['rotate'+monitor]!=='yes')return
+ const ids=playlist()
+ if(ids.length<2)return
+ delay=setTimeout(()=>{
+ saved=JSON.parse(localStorage.saved||'[]')
+ const choices=ids.map(id=>[...saved,...originals].find(a=>key(a)===id)).filter(Boolean)
+ if(!choices.length)return
+ const next=choices[(choices.findIndex(a=>key(a)===key(state))+1)%choices.length]
+ localStorage['live'+monitor]=JSON.stringify(next)
+ openScene(next)
+ },Math.max(1,+localStorage['minutes'+monitor]||15)*60000)
+}
+window.addEventListener('storage',e=>{
+ if(e.key==='rotate'+monitor&&wall)rotate()
+ if(e.key==='live'+monitor&&!wall){applied=savedFor();if(page==='Home'&&applied)openScene(applied)}
+})
+function theme(){
+ document.body.dataset.theme=localStorage.theme||'Midnight'
+ const accent=localStorage.match==='yes'?['#c998ff','#fa97cc','#8cddbd','#ffb785'][state.bg]:localStorage.accent
+ document.documentElement.style.setProperty('--accent',accent||'#c79aff')
+}
+function discover(){
+ return '<p>Local collection · Choose a scene to customize it.</p><div class="grid discover">'+catalog.map((a,i)=>'<button class="tile" data-act="demo:'+i+'"><div class="art" style="'+E.bg(a.bg)+';filter:hue-rotate('+a.hue+'deg)"></div><span>'+esc(a.name)+'</span></button>').join('')+'</div><h2>Share scenes</h2><p>Import a local Aura package, or export a scene from the Library.</p>'+row(btn('package','Import .aura','Plus'))
+}
+function libraryTools(){
+ return '<div class="filters"><select id="filter">'+options(['All','3D','Video','Image'],filter)+'</select><select id="folder">'+options(['Collections',...new Set(saved.map(a=>a.collection).filter(Boolean))],folder||'Collections')+'</select><select id="sort">'+options(['Recent','A–Z'],sorting)+'</select><input id="cols" aria-label="Grid columns" type="range" min="2" max="5" value="'+columns+'"></div>'
+}
+async function pack(){
+ let parts=[],manifest={scene:{...state},files:[]}
+ const a=manifest.scene
+ for(const k of ['id','thumb','city','weatherText','note'])delete a[k]
+ for(const k of ['model','bg','layer']){
+ if(typeof a[k]!=='string'||['fox','pip'].includes(a[k]))continue
+ const f=await E.asset(a[k]);parts.push(f);manifest.files.push({k,size:f.size,type:f.type})
+ }
+ const header=new TextEncoder().encode(JSON.stringify(manifest))
+ return new Blob(['AURA2',new Uint32Array([header.length]),header,...parts])
+}
+async function unpack(file){
+ if(await file.slice(0,5).text()!=='AURA2')throw Error('Not an Aura 2 package')
+ let len=new DataView(await file.slice(5,9).arrayBuffer()).getUint32(0,true)
+ if(len>200000)throw Error('Invalid scene metadata')
+ const {scene:a,files}=JSON.parse(await file.slice(9,9+len).text())
+ const out={...preset('Imported scene',0),...defaults,bgName:'',modelName:'',video:false}
+ for(const k of Object.keys(out)){
+ const val=a[k]
+ if(typeof out[k]===typeof val&&['string','boolean','number'].includes(typeof val)){
+ if(typeof val==='number'&&(!Number.isFinite(val)||Math.abs(val)>10000))throw Error('Invalid number')
+ out[k]=val
+ }
+ }
+ out.city='';out.weatherText='';out.note='';out.volume=0;out.reactive=false
+ out.widgets=(a.widgets||[]).filter(w=>widgetKinds.includes(w.type)&&!['Music','Visualizer','Weather'].includes(w.type)).slice(0,8).map(w=>({type:w.type,x:+w.x,y:+w.y,size:+w.size,opacity:+w.opacity}))
+ out.keys=(a.keys||[]).slice(0,300).map(v=>Object.fromEntries(['at',...fields].map(k=>[k,Number(v[k])||0])))
+ if(![out.keyColor,out.paint].every(c=>/^#[0-9a-f]{6}$/i.test(c))||out.volume<0||out.volume>100)throw Error('Invalid color')
+ if(!/^#[0-9a-f]{6}$/i.test(out.ink)||!/^#[0-9a-f]{6}$/i.test(out.tint)||out.density>150||out.duration<1||out.speed<.25||out.speed>3)throw Error('Invalid scene settings')
+ if(['fox','pip'].includes(a.model))out.model=a.model
+ let offset=9+len
+ for(const {k,size,type} of files){
+ if(!['model','bg','layer'].includes(k)||!Number.isSafeInteger(size)||size<0||offset+size>file.size)throw Error('Invalid asset')
+ const id=crypto.randomUUID()
+ await E.asset(id,file.slice(offset,offset+size,type));out[k]=id;offset+=size
+ }
+ return out
+}
+function packagePicker(){
+ const input=document.createElement('input');input.type='file';input.accept='.aura'
+ input.onchange=async()=>{if(input.files[0])await navigate('Studio',await unpack(input.files[0]))}
+ input.click()
+}
+function filterList(){
+ let out=[...saved,...originals].filter(a=>(!favorites||fav.includes(key(a)))&&a.name.toLowerCase().includes(search.toLowerCase()))
+ if(page==='Library'){
+ out=out.filter(a=>(!folder||a.collection===folder)&&(filter==='All'||(a.model?'3D':a.video?'Video':'Image')===filter))
+ if(sorting==='A–Z')out.sort((a,b)=>a.name.localeCompare(b.name))
+ }
+ return out
+}
+function showMenu(pageName){
+ return '<div class="nav">'+logo+['Home','Library','Discover','Widgets','Studio','Themes','Favorites','Settings'].map(k=>btn(k,k==='Studio'?'Create':k,k,(k===(favorites?'Favorites':pageName))?'on':'')).join('')+fill+(status!=='off'?btn('stop','Stop live','Stop'):'')+'</div>'
+}
+function content(){
+ switch(page){
+ case 'Home':return home()
+ case 'Settings':return settings()
+ case 'Discover':return discover()
+ case 'Themes':return '<p>Saved themes include the background, model, effects and widget layout.</p>'+row(btn('Studio','Create theme','Plus','primary'),btn('package','Import .aura'))+tiles(saved,'theme')
+ default:return library()
+ }
+}
+async function applyScene(a){
+ if(status==='loading')return toast('Applying…')
+ status='loading';localStorage['pending'+monitor]=JSON.stringify(a);send('apply')
+ toast('Applying to '+liveLabel()+'…')
+}
+
+const names=['Midnight Bloom','Neon District','Verdant Mist','Ember Dunes']
+const preset=(name,i)=>({name,bg:i,fx:['Petals','Rain','Fireflies','None'][i],density:65,bright:100,blur:0,speed:1,clip:0,loop:true,follow:false,motion:'Still',light:100,x:0,y:0,pitch:0,yaw:0,scale:100,fps:30})
+const fox={...preset('Forest Scout',2),model:'fox',modelName:'Fox.glb',yaw:-53,follow:true,scale:115,y:6}
+const catalog=['Violet Hour','City Storm','Morning Fog','Desert Drift','Moonlit Snow','Electric Rain','Woodland Clock','Sandstorm'].map((name,i)=>({...preset(name,i%4),hue:[32,0,8,5,-28,35,0,15][i],fx:['Petals','Storm','Fog','Fireflies','Snow','Rain','Fireflies','Fog'][i],widgets:i===6?[{type:'Clock',x:50,y:30,size:180,opacity:100}]:[],parallax:true}))
+const pip={...preset('Pip · Night Shift',1),model:'pip',modelName:'Pip.vrm',motion:'Float',wind:15,fx:'Rain',glow:5,tint:'#a9eaff'}
+let originals=[...names.map(preset),fox,pip]
+if(test) localStorage.clear()
+let saved=JSON.parse(localStorage.saved||'[]'),applied=JSON.parse(localStorage.applied||'null')
+let state=applied||originals[0],page='Home',panel='Animation',status='off',playing=true,ready=false,version=0,toastTimer,search='',favorites=false
+const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+function toast(text){let a=$('aside');a.hidden=false;a.textContent=text;clearTimeout(toastTimer);toastTimer=setTimeout(()=>a.hidden=true,3800)}
+function error(e){let m=e.message||String(e);toast(m);if(wall||test)send('fail '+m)}
+window.onunhandledrejection=e=>error(e.reason)
+window.onerror=m=>error(m)
+const paths={...extraPaths,
+ Home:'M3 10L12 3 21 10V21H15V14H9V21H3Z',
+ Library:'M3 4H21V20H3ZM3 16L9 10 14 15 17 12 21 16M16 8h1',
+ Studio:'M12 2Q13 11 22 12Q13 13 12 22Q11 13 2 12Q11 11 12 2Z',
+ Favorites:'M12 21L3 12C-2 4 8 1 12 7C16 1 26 4 21 12Z',
+ Model:'M12 2L22 7V17L12 22 2 17V7ZM2 7L12 12 22 7M12 12V22',
+ Animation:'M6 3V21L21 12Z',Background:'M3 4H21V20H3ZM3 16L9 10 14 15 17 12 21 16M16 8h1',
+ Effects:'M4 13C0 7 8 6 8 6C12-1 20 4 19 8C24 9 22 15 19 15H6M8 18L7 21M13 18L12 21M18 18L17 21',
+ Clock:'M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M12 6V12L16 14',
+ Display:'M2 4H22V17H2ZM12 17V21M7 21H17',
+ Plus:'M12 4V20M4 12H20',Pause:'M8 5V19M16 5V19',Stop:'M5 5H19V19H5Z',
+ Back:'M20 12H4L11 5M4 12L11 19',Save:'M4 3H17L21 7V21H3V3ZM8 3V9H16V3M8 21V14H16V21'}
+const icon=k=>'<svg viewBox="0 0 24 24"><path d="'+paths[k]+'"/></svg>'
+const btn=(id,label,ic='',cls='')=>'<button data-act="'+id+'" class="'+cls+'">'+(ic?icon(ic):'')+esc(label)+'</button>'
+const row=(...c)=>'<div class="row">'+c.join('')+'</div>'
+const fill='<div class="grow"></div>'
+const logo='<div class="logo"><i class="ring"></i>AURA</div>'
+const tiles=(list,prefix,selected)=>'<div class="grid">'+list.map((a,i)=>'<button class="tile '+(selected&&key(a)===key(selected)?'selected':'')+'" data-act="'+prefix+i+'"><div class="art" style="'+(a.thumb?'background-image:url('+a.thumb+')':typeof a.bg==='number'?E.bg(a.bg):'')+'"></div><span>'+esc(a.name)+'</span></button>').join('')+'</div>'
+const slider=(k,label,min,max,step=1,unit='')=>'<label>'+label+'<output>'+state[k]+unit+'</output><input type="range" data-key="'+k+'" data-unit="'+unit+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+state[k]+'"></label>'
+const select=(k,label,items,numeric=false)=>'<label>'+label+'<select data-key="'+k+'">'+items.map((a,i)=>'<option value="'+esc(numeric?i:a)+'" '+(state[k]===(numeric?i:a)?'selected':'')+'>'+esc(a)+'</option>').join('')+'</select></label>'
+const check=(k,label)=>'<label><input type="checkbox" data-key="'+k+'" '+(state[k]?'checked':'')+'> '+label+'</label>'
+const speed=()=>slider('speed','Speed',.25,3,.05,'×')
+const modelButton=()=>btn('model','Import model','Plus','wide')
+const media=()=>btn('media','Import image / video','Plus','wide')
+const apply=()=>row(displays.length>1?monitorMenu():'',btn('apply','Apply wallpaper','Display','primary'))
+let list=[],fav=JSON.parse(localStorage.fav||'[]')
+const key=a=>a.id||a.name
+function controls(){
+ const live=status!=='off'
+ return live?row(btn('toggle',status==='paused'?'Resume':'Pause',status==='paused'?'Animation':'Pause'),btn('stop','Stop','Stop')):''
+}
+function home(){
+ return '<div class="hero mount"><article><h1>'+esc(state.name)+'</h1><p>'+(status==='off'?'Preview':status==='paused'?'Paused on '+liveLabel():'Playing on '+liveLabel())+'</p>'+row(btn('edit','Customize','Studio',status==='off'?'':'primary'),status==='off'?apply():controls())+'</article></div>'+
+ row('<h2>'+(saved.length?'Your library':'Featured wallpapers')+'</h2>',fill,btn('Library','See all  ›','','flat'))+
+ tiles(list.slice(0,4),'item')+
+ '<h2>Desktop overview</h2>'+row('<div class="widget">'+icon('Clock')+'<div id="clock"></div></div>','<div class="widget">'+icon('Display')+'<div><h3>'+liveLabel()+'</h3><p>'+esc(displays[monitor])+'</p></div></div>','<button class="widget" data-act="Studio">'+icon('Model')+'<div><h3>Aura Studio</h3><p>Create a 3D scene</p></div></button>')
+}
+function library(){
+ return '<div class="split"><div class="grow scroll">'+row(btn('Library','All wallpapers','',!favorites?'primary':''),btn('Favorites','Favorites','Favorites',favorites?'primary':''),fill,btn('media','Import','Plus'))+
+ libraryTools()+'<div id="results" style="--columns:'+columns+'">'+tiles(list,'item',state)+'</div></div><div class="panel"><div class="preview mount"></div>'+row('<h2 style="overflow-wrap:anywhere">'+esc(state.name)+'</h2>',fill,btn('fav','','Favorites',fav.includes(key(state))?'on':''))+
+ '<p>'+(state.model?'3D scene':state.video?'Video':'Animated scene')+' · '+liveLabel()+'</p><br>'+apply()+'<br><br>'+btn('edit','Customize','Studio')+'<hr><h3>Playback</h3>'+speed()+select('fps','Frame rate',[24,30,60])+ '<hr>'+btn('export','Export .aura','Save')+(state.id?'<br><br>'+btn('copy','Save a copy')+'<hr>'+btn('delete','Remove from library'):'')+'</div></div>'
+}
+function props(){
+ const has=state.model
+ const settings={
+ Timeline:timeline(),
+ Layers:'<p>Add a transparent image or remove a solid background by color.</p><br>'+btn('addLayer','Add image','Plus')+(state.layer?check('front','In front of model')+color('keyColor','Remove color')+slider('tolerance','Color tolerance',0,250)+slider('lsize','Scale',5,250,1,'%')+slider('lx','Horizontal',-100,100)+slider('ly','Vertical',-100,100)+slider('lopacity','Opacity',0,100,1,'%')+btn('removeLayer','Remove image'):''),
+
+ Widgets:widgetControls(),
+ Audio:'<p>Use local playback levels to animate the scene. No microphone or recording.</p>'+check('reactive','React to system audio')+'<br><meter id="peak" max="1" value="0"></meter><hr>'+(state.video?slider('volume','Video volume',0,100,1,'%'):'<p>Import a video for a soundtrack.</p>'),
+ Camera:slider('zoom','Zoom',50,220,1,'%')+slider('pan','Camera pan',-80,80)+check('parallax','Mouse parallax')+slider('sun','Light angle',-180,180,1,'°')+color('tint','Key light')+check('matchLight','Match background light')+slider('shadow','Contact shadow',0,100,1,'%')+slider('glow','Outline glow',0,30)+check('dayNight','Local day / night cycle'),
+ Animation:has? (E.clips().length?select('clip','Embedded clip',[...E.clips(),'No clip'],true)+check('loop','Loop animation'):'<p>No embedded animation. Choose a motion preset.</p>')+select('motion','Motion preset',['Still','Float','Spin','Sway','Pulse','Bounce'])+speed()+check('follow','Follow cursor')+(E.isAvatar()?'<hr><h3>Avatar</h3>'+check('tracking','Head and eye tracking')+check('blink','Auto blink')+select('expression','Expression',['neutral','happy','sad','angry','surprised','relaxed'])+check('physics','Spring bones')+slider('wind','Wind',0,100):'')+'<hr>'+btn('restart','Restart clip','Animation'):'<p>Add a model to animate it.</p><br>'+modelButton()+'<br><br>'+btn('fox','Use demo fox'),
+ Model:(has?'<p>'+esc(state.modelName)+'</p>'+slider('scale','Scale',5,300,1,'%')+slider('x','Horizontal',-100,100)+slider('y','Vertical',-65,65)+slider('yaw','Rotation',-180,180,1,'°')+slider('pitch','Tilt',-180,180,1,'°')+slider('light','Lighting',0,200,1,'%')+color('paint','Material tint')+check('surface','Override surface')+slider('rough','Roughness',0,100)+slider('metal','Metallic',0,100)+btn('remove','Remove model')+'<hr>':'')+modelButton()+'<br><br>'+btn('fox','Use demo fox')+'<br><br>'+btn('pip','Use Pip avatar'),
+ Background:'<label>Collection<input id="collection" maxlength="36" placeholder="Optional name" value="'+esc(state.collection)+'"></label><br><p>'+esc(state.bgName||names[state.bg])+'</p><br>'+media()+select('fit','Image / video fit',['cover','contain','fill'])+slider('saturation','Saturation',0,200,1,'%')+slider('hue','Hue',-180,180)+slider('bright','Brightness',0,180,1,'%')+slider('blur','Blur',0,20,1,' px')+speed(),
+ Effects:select('fx','Atmosphere',['None','Rain','Petals','Snow','Fireflies','Fog','Storm'])+slider('wind','Wind',0,100)+check('autoPause','Pause in fullscreen apps')+slider('density','Particles',0,150)+speed()+select('fps','Frame rate',[24,30,60])
+ }
+ return '<h2>'+panel+'</h2><hr>'+settings[panel]
+}
+function studio(){
+ return '<div class="studio">'+row(btn('Home','','Back','flat'),logo,'<input aria-label="Scene name" style="width:25%" maxlength="55" id="title" value="'+esc(state.name)+'">',fill,btn('full','Preview'),btn('save','Save','Save'),apply())+
+ '<div class="split"><div class="nav panel"><h2>Scene</h2>'+panels.map(k=>btn(k,k,k,k===panel?'on':'')).join('')+fill+btn('new','New scene','Plus')+modelButton()+'</div>'+
+ '<div class="center"><div class="frame mount"></div>'+row(btn('play',playing?'Pause':'Play',playing?'Pause':'Animation'),'<small>Drag to move · Scroll to resize</small>',fill,btn('reset','Reset position'))+
+ '<div><div class="tools"><h3>Backgrounds</h3>'+fill+btn('media','Import','Plus')+'</div>'+tiles(originals.slice(0,4),'bg',originals[state.bg])+'</div></div>'+
+ '<div class="panel" id="props">'+props()+'</div></div></div>'
+}
+function clock(){
+ if($('#clock'))$('#clock').innerHTML='<h2>'+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+'</h2><p>'+new Date().toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'})+'</p>'
+}
+setInterval(clock,10000)
+function draw(){
+ if(wall)return
+ list=filterList();theme()
+ document.body.append(stage);main.innerHTML=page==='Studio'?studio():showMenu(page)+'<section><div class="header"><h1>'+ (page==='Home'?('Good '+(new Date().getHours()<12?'morning':new Date().getHours()<18?'afternoon':'evening')):favorites?'Favorites':page)+'</h1><input id="search" placeholder="Search wallpapers" value="'+esc(search)+'"></div>'+content()+'</section>'
+ $('.mount')?.prepend(stage);clock()
+ if(state.video&&playing&&$('.mount'))E.pause(false)
+ if($('#results')&&!list.length)$('#results').innerHTML='<br><p>No wallpapers here yet.</p>'
+}
+async function openScene(a){
+ let v=++version;ready=false;state=structuredClone({...defaults,...a});at=0;widgetIndex=0;playing=true;E.pause(false);draw();features();weather();rotate()
+ try{await E.load(state);if(v!==version)return;ready=true;draw();if(wall)send('loaded')}
+ catch(e){if(v===version)error(e)}
+}
+function navigate(to,a){
+ page=to==='Favorites'?'Library':to;favorites=to==='Favorites';search=''
+ if(to==='Home'&&status==='paused')playing=false;panel=a.model?'Animation':'Background'
+ return openScene(a).then(()=>{if(page==='Home'&&status==='paused'){playing=false;E.pause(true)}})
+}
+function thumb(){
+ const c=document.createElement('canvas');c.width=360;c.height=202
+ let ctx=c.getContext('2d')
+ if(typeof state.bg==='number'){
+ let im=$('#atlas')
+ if(im?.naturalWidth)ctx.drawImage(im,state.bg%2*im.width/2,Math.floor(state.bg/2)*im.height/2,im.width/2,im.height/2,0,0,360,202)
+ }else if(state.video)ctx.drawImage($('video'),0,0,360,202)
+ else if(photo?.naturalWidth)ctx.drawImage(photo,0,0,360,202)
+ function layerThumb(){
+ if(!state.layer)return
+ ctx.save();ctx.globalAlpha=state.lopacity/100
+ const l=$('#cutout'),f=Math.min(360/l.width,202/l.height)*state.lsize/100
+ ctx.drawImage(l,180+3.6*state.lx-f*l.width/2,101+2.02*state.ly-f*l.height/2,f*l.width,f*l.height)
+ ctx.restore()
+ }
+ if(!state.front)layerThumb()
+ if(state.model)ctx.drawImage($('#gl'),0,0,360,202)
+ if(state.front)layerThumb()
+ ctx.drawImage($('#fx'),0,0,360,202)
+ return c.toDataURL('image/jpeg',.79)
+}
+let photo
+const atlas=new Image();atlas.id='atlas';atlas.hidden=true;atlas.src='skies.png';document.body.append(atlas)
+async function save(){
+ if(!ready)return toast('Wait for a valid scene to finish loading.')
+ state.name=state.name.trim()||'Untitled scene'
+ if(typeof state.bg==='string'&&!state.video){photo=new Image();photo.src=await E.url(state.bg);await photo.decode()}
+ state.id ||= crypto.randomUUID()
+ state.thumb=thumb()
+ let next=[{...state},...saved.filter(a=>a.id!==state.id)]
+ localStorage.saved=JSON.stringify(next);saved=next;draw();toast('Saved to Library')
+}
+function pick(model,dropped=null,layer=false){
+ let input=document.createElement('input');input.type='file';input.accept=model?'.glb,.gltf,.vrm,.obj,.fbx':'.gif,.png,.jpg,.jpeg,.webp,.mp4,.webm'
+ if(layer)input.accept='.png,.webp,.jpg,.jpeg'
+ input.onchange=async()=>{
+ let file=dropped||input.files[0];if(!file)return
+ const id=crypto.randomUUID()
+ let video=/\.(mp4|webm)$/i.test(file.name)
+ if(!model&&!video)await createImageBitmap(file).then(i=>i.close())
+ await E.asset(id,file)
+ if(layer)return openScene({...state,layer:id})
+ const base=page==='Studio'?{...state}:preset(file.name.replace(/\.[^.]*$/,''),0)
+ if(page!=='Studio')base.fx='None'
+ if(model)Object.assign(base,{model:id,modelName:file.name,clip:0,yaw:0,pitch:0,x:0,y:0,scale:100,motion:'Still'})
+ else Object.assign(base,{bg:id,bgName:file.name,video})
+ panel=model?'Animation':'Background';page='Studio';await openScene(base)
+ }
+ if(dropped)return input.onchange()
+ input.click()
+}
+document.ondragover=e=>e.preventDefault()
+document.ondrop=async e=>{
+ e.preventDefault()
+ const f=e.dataTransfer.files[0];if(!f||wall)return
+ if(/\.aura$/i.test(f.name))return navigate('Studio',await unpack(f))
+ if(!/\.(glb|gltf|vrm|fbx|obj|webp|png|jpe?g|mp4|webm|gif)$/i.test(f.name))return toast('Unsupported file')
+ return pick(/\.(glb|gltf|vrm|obj|fbx)$/i.test(f.name),f)
+}
+async function act(k){
+ if(k.startsWith('item'))return navigate('Library',list[+k.slice(4)])
+ if(k.startsWith('bg')){panel='Background';return openScene({...state,bg:+k.slice(2),bgName:null,video:false})}
+ if(k.startsWith('demo:'))return navigate('Studio',catalog[+k.slice(5)])
+ if(k.startsWith('theme'))return navigate('Studio',saved[+k.slice(5)])
+ if(k.startsWith('add:')){
+ const type=k.slice(4)
+ widgetIndex=state.widgets.findIndex(a=>a.type===type)
+ if(widgetIndex<0){
+ widgetIndex=state.widgets.length
+ state.widgets.push({type,x:22+Math.floor(widgetIndex/4)*53,y:16+widgetIndex%4*21,size:100,opacity:95})
+ }
+ features();return draw()
+ }
+ if(k.startsWith('cut:')){state.keys.splice(+k.slice(4),1);return draw()}
+ if(k.startsWith('seek:')){scrub(state.keys[+k.slice(5)].at);return draw()}
+ if(k==='Widgets'&&page!=='Studio'){page='Studio';panel='Widgets';return draw()}
+ if(panels.includes(k)){panel=k;return draw()}
+ switch(k){
+ case 'Discover':case 'Settings':case 'Themes':page=k;favorites=false;return draw()
+ case 'addLayer':return pick(false,null,true)
+ case 'removeLayer':delete state.layer;return openScene(state)
+ case 'dropWidget':state.widgets.splice(widgetIndex,1);widgetIndex=0;features();return draw()
+ case 'forecast':state.city=$('#city').value.trim();return weather()
+ case 'prev':case 'next':case 'toggleMedia':return send('player '+(k==='toggleMedia'?'toggle':k))
+ case 'package':return packagePicker()
+ case 'export':{
+ const a=document.createElement('a');a.href=URL.createObjectURL(await pack());a.download=state.name+'.aura';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);return
+ }
+ case 'copy':delete state.id;state.name+=' copy';return save()
+ case 'keyframe':{
+ if(playing)scrub(E.time()/state.duration%1)
+ state.keys=state.keys.filter(a=>Math.abs(at-a.at)>.001)
+ state.keys.push({at,...Object.fromEntries(fields.map(k=>[k,state[k]]))})
+ state.keys.sort((a,b)=>a.at-b.at);return draw()
+ }
+ case 'replay':scrub(0);playing=true;E.seek(null);E.pause(false);return draw()
+ case 'rotate':{
+ const ids=playlist()
+ if(ids.length<2)return toast('Select at least two scenes')
+ localStorage['minutes'+monitor]=Math.min(1440,Math.max(1,+$('#minutes').value||15))
+ localStorage['rotate'+monitor]='yes'
+ return applyScene([...saved,...originals].find(a=>key(a)===ids[0]))
+ }
+ case 'noRotate':localStorage['rotate'+monitor]='no';return toast('Rotation stopped')
+ case 'Home':return navigate(k,applied||originals[0])
+ case 'Favorites':case 'Library':filter='All';folder='';return navigate(k,(k==='Favorites'?[...saved,...originals].find(a=>fav.includes(key(a))):saved[0])||originals[0])
+ case 'Studio':return navigate(k,fox)
+ case 'edit':return navigate('Studio',state)
+ case 'new':return navigate('Studio',preset('Untitled scene',0))
+ case 'media':return pick(false)
+ case 'model':return pick(true)
+ case 'pip':panel='Animation';return openScene({...state,model:'pip',modelName:'Pip.vrm',scale:100,yaw:0,follow:false,motion:'Float',clip:0})
+ case 'fox':panel='Animation';return openScene({...state,model:'fox',modelName:'Fox.glb',clip:0,yaw:-53,scale:115})
+ case 'remove':return openScene({...state,model:null})
+ case 'reset':Object.assign(state,{x:0,y:0,pitch:0,yaw:0,scale:100});return draw()
+ case 'play':playing=!playing;if(playing)E.seek(null);E.pause(!playing);return draw()
+ case 'restart':E.playClip();playing=true;E.pause(false);return draw()
+ case 'save':return save()
+ case 'full':document.body.append(stage);document.body.classList.add('full');return toast('Click or press Esc to return')
+ case 'fav':{let id=key(state);fav=fav.includes(id)?fav.filter(a=>a!==id):[...fav,id];localStorage.fav=JSON.stringify(fav);return draw()}
+ case 'delete':if(confirm('Remove this saved scene from your library?')){saved=saved.filter(a=>a.id!==state.id);localStorage.saved=JSON.stringify(saved);return act('Library')}break
+ case 'apply':if(!ready)return toast('Load a valid scene first.');localStorage['rotate'+monitor]='no';return applyScene(state)
+ case 'stop':localStorage['stopped'+monitor]='yes';send(k);break
+ case 'toggle':send(k);break
+ }
+}
+main.onclick=e=>{let k=e.target.closest('button')?.dataset.act;if(k)act(k).catch(error)}
+main.oninput=e=>{
+ const a=e.target,k=a.dataset.key
+ if(a.id==='monitor'){if(status==='loading'){a.value=monitor;return toast('Please wait for the current wallpaper.')}monitor=+a.value;send('select '+monitor);applied=savedFor();if(page==='Home')return navigate('Home',applied||originals[0]);return draw()}
+ if(a.id==='appearance'){localStorage.theme=a.value;return theme()}
+ if(a.id==='match'){localStorage.match=a.checked?'yes':'no';return theme()}
+ if(a.id==='accent'){localStorage.accent=a.value;return theme()}
+ if(a.id==='boot')return send('startup '+(a.checked?'yes':'no'))
+ if(a.id==='seek'){scrub(+a.value/1000);$('#stamp').textContent=(at*state.duration).toFixed(1)+' s';const b=$('[data-act="play"]');b.innerHTML=icon('Animation')+'Play';return}
+ if(a.id==='note'){state.note=a.value;return}
+ if(a.id==='collection'){state.collection=a.value;return}
+ if(a.dataset.playlist!==undefined){
+ let id=key([...saved,...originals][+a.dataset.playlist])
+ localStorage['playlist'+monitor]=JSON.stringify(a.checked?[...playlist(),id]:playlist().filter(v=>v!==id));return
+ }
+ if(a.dataset.widget){state.widgets[widgetIndex][a.dataset.widget]=+a.value;a.previousElementSibling.textContent=a.value+'%';return}
+ if(a.id==='filter'){filter=a.value;return draw()}
+ if(a.id==='folder'){folder=a.value==='Collections'?'':a.value;return draw()}
+ if(a.id==='sort'){sorting=a.value;return draw()}
+ if(a.id==='cols'){columns=+a.value;$('#results').style.setProperty('--columns',columns);return}
+ if(a.id==='search'){search=a.value;page='Library';draw();$('#search').focus();return}
+ if(a.id==='title'){state.name=a.value;return}
+ if(!k)return
+ state[k]=a.type==='checkbox'?a.checked:typeof state[k]==='number'?+a.value:a.value
+ if(a.type==='range')a.previousElementSibling.textContent=a.value+a.dataset.unit
+ if(k==='reactive'||k==='autoPause')features()
+ if(k==='volume'&&state.video){$('video').muted=!state.volume;$('video').play().catch(error)}
+ if(k==='clip'||k==='loop')E.playClip()
+}
+function exitFull(){if(document.body.classList.contains('full')){document.body.classList.remove('full');draw()}}
+stage.onclick=exitFull;document.onkeydown=e=>{if(e.key==='Escape')exitFull()}
+let drag,widgetDrag
+stage.onpointerdown=e=>{
+ if(page!=='Studio'||wall)return
+ if(e.target.closest('.badge')){
+ widgetIndex=state.widgets.findIndex(a=>a.type===e.target.closest('.badge').dataset.type)
+ widgetDrag=state.widgets[widgetIndex];stage.setPointerCapture(e.pointerId);return
+ }
+ if(!state.model)return
+ stage.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,state.x,state.y]
+}
+stage.onlostpointercapture=()=>{drag=null;if(widgetDrag){widgetDrag=null;panel='Widgets';draw()}}
+stage.onpointermove=e=>{
+ let r=stage.getBoundingClientRect()
+ E.pointer((e.clientX-r.x)/r.width,(e.clientY-r.y)/r.height)
+ if(widgetDrag){
+ widgetDrag.x=Math.max(5,Math.min(95,(e.clientX-r.x)/r.width*100))
+ widgetDrag.y=Math.max(5,Math.min(95,(e.clientY-r.y)/r.height*100));return
+ }
+ if(drag){
+ state.x=Math.max(-100,Math.min(100,Math.round(drag[2]+(e.clientX-drag[0])*103/r.height)))
+ state.y=Math.max(-65,Math.min(65,Math.round(drag[3]+(e.clientY-drag[1])*103/r.height)))
+ if(panel==='Model')$('#props').innerHTML=props()
+ }
+}
+stage.onwheel=e=>{if(page==='Studio'&&state.model&&!wall){state.scale=Math.max(5,Math.min(300,state.scale-Math.sign(e.deltaY)*5));if(panel==='Model')$('#props').innerHTML=props()}}
+bridge.addEventListener('message',e=>{
+ let m=e.data
+ if(statsMessage(m)){if($('#peak'))$('#peak').value=stats.peak;return}
+ if(m.startsWith('screens ')){
+ let [,data,enabled,mode]=m.split(' ')
+ displays=data.split(',');boot=enabled==='yes';draw()
+ if(mode==='boot'){
+ const assignments=displays.map((_,i)=>i).filter(i=>localStorage['live'+i]&&localStorage['stopped'+i]!=='yes')
+ if(assignments.length){
+ queue=assignments;monitor=queue.shift();bootSelect=true;send('select '+monitor)
+ }
+ }
+ return
+ }
+ if(wall){
+ if(m==='reload')openScene(pending())
+ else if(m.startsWith('pointer')){let [,x,y,w,h]=m.split(' ');E.pointer(x/w,y/h)}
+ else E.pause(m==='pause')
+ }else{
+ if(!m.startsWith('status '))return
+ const [,idx,mode]=m.split(' ')
+ if(+idx!==monitor)return
+ m=mode
+ if(m==='loading')return
+ if(bootSelect){bootSelect=false;return applyScene(savedFor())}
+ if(m==='off'&&status==='loading')delete localStorage['pending'+monitor]
+ if(m==='active'&&localStorage['pending'+monitor]){localStorage['stopped'+monitor]='no'
+ applied=pending();localStorage['live'+monitor]=JSON.stringify(applied);if(!monitor)localStorage.applied=JSON.stringify(applied);delete localStorage['pending'+monitor]
+ toast('Wallpaper applied · Minimize Aura to keep it running')
+ if(page==='Home')openScene(applied)
+ if(queue.length){monitor=queue.shift();bootSelect=true;send('select '+monitor)}
+ }
+ status=m;if(page==='Home'){playing=m!=='paused';E.pause(!playing)}
+ draw()
+ }
+})
+if(wall){document.body.className='wall';await openScene(pending())}
+else{await navigate('Home',state);send('ready')}
+requestAnimationFrame(E.frame)
+if(test){
+ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+ await wait(450);send('homeShot');await wait(550);await act('Studio');await wait(700)
+ const file=new File([await (await fetch('Fox.glb')).arrayBuffer()],'Fox.glb')
+ await E.asset('testModel',file)
+ await openScene({...state,model:'testModel',modelName:file.name});await wait(400)
+ if(!ready||E.clips().length<3)throw Error('Expected three fox clips')
+ const snapshot=()=>$('#gl').toDataURL()
+ let pic=snapshot()
+ await act('bg1');await act('Animation');state.clip=2;E.playClip()
+ await wait(500)
+ if(pic===snapshot())throw Error('GL frame did not change')
+ pic=snapshot();await wait(350)
+ if(pic===snapshot())throw Error('Animation stalled')
+ await save();await act('Library');document.querySelector('aside').hidden=true;await wait(400);send('libraryShot');await wait(550);await act('edit')
+ if(!ready||state.clip!==2||state.bg!==1)throw Error('Scene did not round trip')
+ const orig=structuredClone(state)
+ await act('Timeline');scrub(0);state.x=-40;await act('keyframe');scrub(1);state.x=40;await act('keyframe')
+ if(sample(state,.5).x!==0)throw Error('Keyframe interpolation')
+ await act('Widgets');await act('add:Clock');await act('add:System')
+ const img=new File([await (await fetch('skies.png')).blob()],'layer.png',{type:'image/png'})
+ await pick(false,img,true)
+ if(!ready||!state.layer)throw Error('Layer load')
+ state.tolerance=100;state.lsize=25;state.lx=30
+ const restored=await unpack(await pack())
+ if(!restored.layer||restored.widgets.length!==2||restored.keys.length!==2)throw Error('Package state')
+ await openScene(restored)
+ if(!ready||E.clips().length<3)throw Error('Package asset')
+ await wait(300)
+ if($('#cutout').hidden||$('#cutout').width<100)throw Error('Cutout restore')
+ delete state.layer;await openScene(state)
+ await wait(350);send('widgetsShot');await wait(400)
+ for(const name of ['Settings','Themes','Discover','Studio','Audio','Effects','Background','Camera','Timeline','Model'])await act(name)
+ const obj=new File(['v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n'],'sample.obj')
+ await E.asset('testObj',obj);await openScene({...fox,model:'testObj',modelName:obj.name})
+ if(!ready)throw Error('OBJ')
+ const response=await fetch('bunny.fbx').catch(()=>({ok:false}))
+ if(response.ok){
+ await E.asset('testFbx',await response.blob());await openScene({...fox,model:'testFbx',modelName:'bunny.fbx'})
+ if(!ready)throw Error('FBX')
+ }
+ await navigate('Studio',pip);await wait(1050)
+ if(!E.isAvatar()||!ready)throw Error('Avatar')
+ send('avatarShot');await wait(500)
+ await navigate('Studio',orig)
+ await wait(1000);$('aside').hidden=true;await wait(150)
+ localStorage.pending0=JSON.stringify(state);send('pass timeline widgets layer package OBJ VRM '+(response.ok?'FBX ':'')+E.clips().join(', '))
+}
+
+
+
+
