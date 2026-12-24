@@ -53,7 +53,7 @@ let last='',next=0,exposure=1
 export function resetLighting(){last='';next=0;exposure=1}
 
 function sampleBackdrop(s,image,now,aspect){
- if(!image||!image.width&&!image.videoWidth||s.video&&image.readyState<2)return
+ if(!image||!image.width&&!image.videoWidth||s.video&&image.readyState!==undefined&&image.readyState<2)return
  const signature=[s.bg,s.hue,s.saturation,s.bright,s.fit,aspect].join('/')
  const fresh=signature!==last
  if(!fresh&&(!s.video||now<next))return

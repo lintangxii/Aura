@@ -44,6 +44,7 @@ partial class Aura : Form {
         public DockBar dock;public int dockX,dockY;
         public WebView2 live;
         public Rectangle bounds;
+        public bool opening;
         public bool idle, paused, sleeping, loading, audio, music, metrics, pointer, autoPause=true;
         public bool Awake {get{return !loading&&!paused&&!sleeping;}}
         public Point last;
@@ -177,13 +178,25 @@ partial class Aura : Form {
         await v.EnsureCoreWebView2Async(env);
         var c=v.CoreWebView2;
         if(benchmark)await c.AddScriptToExecuteOnDocumentCreatedAsync("window.auraBenchmark=true");
+        if(v!=view)VideoRequests(c,v);
         c.SetVirtualHostNameToFolderMapping("aura.local",Path.Combine(root,"ui"),CoreWebView2HostResourceAccessKind.Deny);
         c.Settings.AreDefaultContextMenusEnabled=false;
         c.Settings.AreDevToolsEnabled=false;
         c.Settings.AreBrowserAcceleratorKeysEnabled=false;
         c.Settings.IsStatusBarEnabled=false;
         c.NavigationStarting+=(o,e)=>{if(e.Uri!="https://aura.local/index.html"+(query??"?wall#"+surfaces.FirstOrDefault(x=>x.Value.live==v).Key))e.Cancel=true;};
-        c.NewWindowRequested+=(o,e)=>e.Handled=true;
+        c.NewWindowRequested+=(o,e)=>{
+            e.Handled=true;
+            // Only connect the specific wallpaper window requested by Apply.
+            if(v!=view)return;
+            foreach(var pair in surfaces){
+                var s=pair.Value;
+                if(!s.opening||e.Uri!="https://aura.local/index.html?wall#"+pair.Key)continue;
+                e.NewWindow=s.live.CoreWebView2;
+                s.opening=false;
+                break;
+            }
+        };
         c.WebMessageReceived+=async (o,e)=>{
             if(!e.Source.StartsWith("https://aura.local/index.html"))return;
             string msg=e.TryGetWebMessageAsString();
@@ -196,6 +209,7 @@ partial class Aura : Form {
                 }
                 if(msg.StartsWith("fail")){Fail(msg);return;}
                 if(surface!=null && msg=="loaded"){
+                    if(testingVideo){surface.loading=false;Sync(surface);return;}
                     await System.Threading.Tasks.Task.Delay(800);
                     string info=await c.ExecuteScriptAsync("JSON.stringify([innerWidth,innerHeight,document.querySelector('#gl').width])");
                     string expected="["+surface.bounds.Width+","+surface.bounds.Height+","+surface.bounds.Width+"]";
@@ -298,6 +312,7 @@ partial class Aura : Form {
                     if(coords.Length==3&&int.TryParse(coords[1],out x)&&int.TryParse(coords[2],out y))DockAt(surface,x,y);
                 }
                 if(msg.StartsWith("features ")){surface.audio=msg.Contains("audio");surface.music=msg.Contains("music");surface.metrics=msg.Contains("metrics");surface.pointer=msg.Contains("pointer");surface.autoPause=!msg.Contains("always");}
+                if(msg=="video-fallback")Post(msg);
                 if(msg=="loaded"){surface.loading=false;CheckForeground();Status();Sync(surface);}
                 if(msg.StartsWith("fail")){Remove(surfaces.First(pair=>pair.Value==surface).Key);Fail(msg);}
             }
@@ -448,7 +463,12 @@ partial class Aura : Form {
             Rectangle b=a.bounds;Point pt=b.Location;ScreenToClient(parent,ref pt);
             
             if(!SetWindowPos(h,raised?icons:zero,test||check?-20000:pt.X,pt.Y,b.Width,b.Height,0x10|0x20|0x40))throw new Exception("Unable to position the wallpaper.");
-            live.CoreWebView2.Navigate("https://aura.local/index.html?wall#"+id);
+            string uri="https://aura.local/index.html?wall#"+id;
+            a.opening=true;
+            await view.CoreWebView2.ExecuteScriptAsync("void window.open('"+uri+"','_blank')");
+            if(a.opening&&!desk.IsDisposed){
+                a.opening=false;live.CoreWebView2.Navigate(uri);
+            }
             if(desk!=null && !test){tray.Visible=true;timer.Start();}
         }catch(Exception e){Remove(id);Fail(test?e.ToString():e.Message);}
     }

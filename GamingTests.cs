@@ -8,7 +8,44 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 partial class Aura {
-    bool benchmark;
+    bool benchmark,testingVideo;
+
+    async Task CheckVideoPlayback(bool sleeping){
+        for(int attempt=0;attempt<50;attempt++){
+            await Task.Delay(120);
+            int sources=0,mirrors=0,released=0;
+            foreach(var s in surfaces.Values){
+                if(s.loading)continue;
+                string state=await s.live.CoreWebView2.ExecuteScriptAsync(@"(()=>{
+                    const info=window.videoProbe?.(), v=document.querySelector('video');
+                    if(info?.role==='paused'&&!v.hasAttribute('src'))return 3;
+                    if(info?.role==='mirror'&&info.frames>0&&!v.hasAttribute('src'))return 2;
+                    return info?.role==='source'&&!v.paused&&v.videoWidth===96?1:0;
+                })()");
+                if(state=="1")sources++;
+                if(state=="2")mirrors++;
+                if(state=="3")released++;
+            }
+            if(sleeping?released==surfaces.Count:sources==1&&mirrors==surfaces.Count-1)return;
+        }
+        throw new Exception(sleeping?"Video decoder retained during gaming":"Shared video playback failed");
+    }
+
+    async Task TestVideoPlayback(){
+        testingVideo=true;
+        await view.CoreWebView2.ExecuteScriptAsync("localStorage.pending0=localStorage.pending1=window.testVideoScene");
+        foreach(var s in surfaces.Values){
+            s.loading=true;
+            await s.live.CoreWebView2.ExecuteScriptAsync("import('./video.js').then(m=>window.videoProbe=m.videoInfo)");
+            s.live.CoreWebView2.PostWebMessageAsString("reload");
+        }
+        await CheckVideoPlayback(false);
+        SetDetectedGame("Video test");
+        await CheckVideoPlayback(true);
+        SetDetectedGame("");
+        await CheckVideoPlayback(false);
+        File.AppendAllText(Path.Combine(testPath,"pass.txt")," video-playback decoder-release resume");
+    }
     Rectangle? simulatedGame;
     List<Rectangle> simulatedWindows;
     static byte[] UpdateFixture(string extra){
@@ -192,6 +229,7 @@ partial class Aura {
         Require(!surfaces[0].sleeping&&surfaces[0].paused,"Lost manual pause");
         surfaces[0].paused=false;Sync(surfaces[0]);
         Require(await Measure("resumed")>0,"Rendering failed to resume");
+        await TestVideoPlayback();
         Require(surfaces.Values.All(a=>a.live.CoreWebView2.MemoryUsageTargetLevel.ToString()=="Normal"),"Memory budget not restored");
         File.AppendAllText(Path.Combine(testPath,"pass.txt")," gaming auto-detection smart-idle trim update-validation staged-launch rollback");
     }

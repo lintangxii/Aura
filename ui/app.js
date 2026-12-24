@@ -99,7 +99,7 @@ function gameSettings(){
  '<p>Separate executable names with commas. Add a hyphen before a name to ignore it. Changes save when you leave the field.</p>'+
  '<label><input id="gaming" type="checkbox" '+(gaming?'checked':'')+'> Keep paused manually</label><p>Stays paused after games close. Also available from the tray.</p>'
 }
-let automatic=false,updateText='Version 0.4.1'
+let automatic=false,updateText='Version 0.4.2'
 const enabled=(id,initial)=>localStorage[id]===undefined?initial:localStorage[id]==='on'
 const setting=(id,name,initial=true)=>'<label><input type="checkbox" id="'+id+'" '+(enabled(id,initial)?'checked':'')+'> '+name+'</label>'
 function sendPerformance(){
@@ -107,11 +107,15 @@ function sendPerformance(){
 }
 function performancePanel(){
  return '<h2>Performance</h2>'+setting('smartIdle','Smart idle')+'<p>Pause each display when windows cover its entire work area.</p>'+
- setting('saveMemory','Save memory while paused')+'<p>Release 3D resources during longer pauses and reload them on resume.</p>'+
+ setting('saveMemory','Save memory while paused')+'<p>Unload video decoders and 3D resources after 2.5 seconds.</p>'+
+ '<h2>Video wallpapers</h2>'+setting('videoShare','Share video decoding across displays')+
+ '<p>Use the same muted library video and speed to synchronize screens.</p>'+
+ setting('videoScale','Fit video resolution to the display')+setting('video30','Limit wallpaper video to 30 FPS',false)+
+ '<p>Aura caches playback copies locally. Unsupported videos and files over 256 MiB play at original quality.</p>'+btn('clearPlayback','Clear video cache')+'<hr>'+
  setting('hideDock','Hide dock until pointer approaches',false)+'<hr>'
 }
 function updatePanel(){
- return '<hr><h2>Updates · 0.4.1</h2><label><input type="checkbox" id="automatic" '+(automatic?'checked':'')+'> Install stable updates automatically</label>'+
+ return '<hr><h2>Updates · 0.4.2</h2><label><input type="checkbox" id="automatic" '+(automatic?'checked':'')+'> Install stable updates automatically</label>'+
  '<p>Check GitHub daily. Verified updates take effect on the next launch.</p><p id="updateText">'+esc(updateText)+'</p>'+
  row(btn('checkRelease','Check now'),btn('accessRelease','GitHub access'))+btn('resetRelease','Use original version on next launch','','flat')
 }
@@ -551,6 +555,7 @@ async function act(k){
  }
  case 'spotifyOff':return send('spotify disconnect')
  case 'dockPick':return send('dock-pick')
+ case 'clearPlayback':await E.clearVideoCache();return toast('Video cache cleared')
  case 'checkRelease':return send('update check')
  case 'accessRelease':return send('update access')
  case 'resetRelease':if(confirm('Disable automatic updates and switch back to your original copy on next launch?'))send('update reset');return
@@ -618,6 +623,7 @@ main.oninput=e=>{
  if(a.id==='appearance'){localStorage.theme=a.value;return theme()}
  if(a.id==='match'){localStorage.match=a.checked?'yes':'no';return theme()}
  if(a.id==='accent'){localStorage.accent=a.value;return theme()}
+ if(['video30','videoScale','videoShare'].includes(a.id)){localStorage[a.id]=a.checked?'on':'off';return}
  if(['smartIdle','saveMemory','hideDock'].includes(a.id)){localStorage[a.id]=a.checked?'on':'off';sendPerformance();return}
  if(a.id==='automatic'){automatic=a.checked;return send('update '+(automatic?'on':'off'))}
  if(a.id==='gaming')return send(a.checked?'game on':'game off')
@@ -689,6 +695,7 @@ stage.onpointermove=e=>{
 stage.onwheel=e=>{if(page==='Studio'&&state.model&&!wall){state.scale=Math.max(5,Math.min(300,state.scale-Math.sign(e.deltaY)*5));if(panel==='Model')$('#props').innerHTML=props()}}
 bridge.addEventListener('message',e=>{
  let m=e.data
+ if(m==='video-fallback')return toast('Video optimization unavailable. Playing the original file.')
  if(m==='trim'||m==='retain'){E.memoryBudget(m==='trim');return}
  if(m.startsWith('updates ')){
  automatic=m.startsWith('updates on ')
@@ -848,6 +855,7 @@ async function regressions(wait){
  const {testMovie}=await import('./test-video.mjs')
  await act('new')
  await pick(false,testMovie())
+ if(window.auraBenchmark)window.testVideoScene=JSON.stringify({...state,volume:0,fx:'None'})
  const movie=$('video')
  await wait(250)
  check(ready&&movie.videoWidth===96&&movie.currentTime>0&&!movie.paused,'video import and autoplay')
@@ -861,8 +869,11 @@ async function regressions(wait){
  exitFull()
  await act('Settings');await wait(130)
  check(movie.paused,'hidden video still playing')
+ await E.asset('video-v1:test',testMovie())
+ await act('clearPlayback')
+ check(!await E.asset('video-v1:test')&&await E.asset(state.bg),'clear cached videos preserves original')
  check($('#boot')?.type==='checkbox'&&$('#automatic')?.type==='checkbox','startup and updates settings')
- for(const id of ['smartIdle','saveMemory','hideDock']){
+ for(const id of ['smartIdle','saveMemory','hideDock','videoShare','videoScale','video30']){
  const option=$('#'+id),start=option.checked
  option.click();check(enabled(id,!start)!==start,id+' toggle');option.click()
  }
@@ -879,7 +890,10 @@ async function regressions(wait){
  const videoTime=movie.currentTime
  await wait(140)
  check(movie.paused&&movie.currentTime===videoTime,'game mode suspends media despite volume input')
- suspendScene(false);await wait(160)
+ E.memoryBudget(true);await wait(2800)
+ check(!movie.hasAttribute('src'),'release sleeping decoder')
+ E.memoryBudget(false)
+ suspendScene(false);await wait(350)
  check(!movie.paused&&movie.currentTime!==videoTime,'video resumes after gaming')
  await act('play');suspendScene(true);suspendScene(false)
  check(movie.paused,'gaming preserves manual video pause')

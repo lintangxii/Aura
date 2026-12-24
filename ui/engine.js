@@ -1,3 +1,4 @@
+import * as playback from './video.js'
 import {drawModel,releaseOutline} from './outline.js'
 import {styleMaterial,resetLighting,updateLighting} from './lighting.js'
 import {Garments} from './simulation.js'
@@ -25,6 +26,14 @@ export function asset(key,file){
  const tx=db.transaction('assets',file?'readwrite':'readonly'),s=tx.objectStore('assets')
  const q=file?s.put(file,key):s.get(key)
  tx.oncomplete=()=>yes(q.result)
+ tx.onabort=()=>no(tx.error)
+ })
+}
+export function clearVideoCache(){
+ return new Promise((yes,no)=>{
+ const tx=db.transaction('assets','readwrite')
+ tx.objectStore('assets').delete(IDBKeyRange.bound('video-v1:','video-v1:\uffff'))
+ tx.oncomplete=()=>yes()
  tx.onabort=()=>no(tx.error)
  })
 }
@@ -82,6 +91,7 @@ function syncAnimatedImage(){
 }
 function syncVideo(){
  syncAnimatedImage()
+ if(playback.sync(paused||suspended))return
  if(!video.hasAttribute('src'))return
  if(paused||suspended)video.pause()
  else if(video.paused)video.play().catch(()=>{})
@@ -134,7 +144,9 @@ export function memoryBudget(low){
  if(!low)return
  // Leave the last rendered frame on screen. Three.js reuploads assets on the next draw.
  trimTimer=setTimeout(()=>{
- if(!suspended||!renderer)return
+ if(!suspended)return
+ playback.trim()
+ if(!renderer)return
  releaseOutline()
  release(scene)
  renderer.renderLists.dispose()
@@ -156,12 +168,16 @@ export async function load(state){
  garments?.dispose();garments=null
  if(pivot){releaseOutline();release(pivot);pivot.clear();renderer.clear()}
  mixer=null;action=null;animations=[];vrm=null;scrub=null
+ playback.detach()
  video.pause();video.removeAttribute('src');video.load();video.style.display='none'
  for(const [key,u] of urls)if(key!==s.bg){URL.revokeObjectURL(u);urls.delete(key)}
  layerImage?.close();layerImage=null;layer.hidden=true;signature=null;materials=[];resetLighting()
  photo=null;syncAnimatedImage();sky.style.cssText=''
  if(typeof s.bg==='number')sky.style.cssText=bg(s.bg)
- else{
+ else if(s.video&&await playback.attach(s,asset,paused||suspended)){
+ if(id!==generation)return
+ }else{
+ if(id!==generation)return
  const u=await url(s.bg)
  if(id!==generation)return
  if(s.video){
@@ -236,14 +252,17 @@ function effects(w,h){
  ctx.ellipse(x,y,Math.max(.5,k*(rain?.6:1.9)),k*(rain?12:petal?5:2),rain?.17:t+i,0,Math.PI*2);ctx.fill()
  }
 }
+let lastWidth,lastHeight
 function frame(now){
  if(suspended)return
  frameId=requestAnimationFrame(frame)
  const w=stage.clientWidth,h=stage.clientHeight
  if(!w||!h||now-prev<1000/(s.fps||30)-1)return
  let dt=Math.min(.1,(now-prev)/1000);prev=now
- let resized=fx.width!==w||fx.height!==h
- if(resized){fx.width=w;fx.height=h}
+ const fw=s.fx==='None'?1:w,fh=s.fx==='None'?1:h
+ const resized=w!==lastWidth||h!==lastHeight
+ lastWidth=w;lastHeight=h
+ if(fx.width!==fw||fx.height!==fh){fx.width=fw;fx.height=fh}
  if(typeof s.bg==='number'&&(resized||!sky.dataset.crop||sky.dataset.crop!==String(s.bg)||!sky.style.backgroundSize.includes('px'))){
  const iw=Math.max(w,h*16/9)*1.006,ih=iw*9/16
  sky.style.backgroundSize=2*iw+'px '+2*ih+'px'
@@ -273,8 +292,10 @@ function frame(now){
  video.volume=s.volume/100
  video.muted=s.volume===0||(!location.search.includes('wall')&&document.hidden)
  let filter='brightness('+(s.bright*daylight+beat*20)+'%) blur('+s.blur+'px) saturate('+s.saturation+'%) hue-rotate('+s.hue+'deg)'
+ if(s.bright===100&&daylight===1&&!beat&&!s.blur&&s.saturation===100&&!s.hue)filter='none'
  if(sky.style.filter!==filter){sky.style.filter=video.style.filter=filter}
  if(s.video&&video.playbackRate!==s.speed)video.playbackRate=s.speed
+ const backdrop=s.video?playback.background():photo
  if(renderer&&pivot.children.length){
  if(el('gl').width!==w||el('gl').height!==h)renderer.setSize(w,h,false)
  camera.aspect=w/h;camera.updateProjectionMatrix()
@@ -292,7 +313,7 @@ function frame(now){
  contact.scale.set(2.6*a.scale/100,.37*a.scale/100,1)
  contact.position.set(a.x/30,-a.y/30-baseHeight*a.scale/100,-.02)
  light.position.set(Math.sin(s.sun*Math.PI/180)*5,4,Math.cos(s.sun*Math.PI/180)*5)
- updateLighting(s,typeof s.bg==='number'?el('atlas'):s.video?video:photo,now,camera.aspect,light,ambient,rim,a.light,beat,daylight)
+ updateLighting(s,typeof s.bg==='number'?el('atlas'):backdrop,now,camera.aspect,light,ambient,rim,a.light,beat,daylight)
  mixer.update(dt*s.speed)
  avatar(vrm,s,dt*s.speed,px,py,t,level)
  pivot.position.set(a.x/30,-a.y/30+(s.motion==='Float'?.16*Math.sin(t*2):s.motion==='Bounce'?.35*Math.abs(Math.sin(t*2)):0),0)
@@ -303,7 +324,7 @@ function frame(now){
  drawModel(renderer,scene,camera,s.shading==='Studio'?s.outline:0)
  if(window.auraFrames!==undefined)window.auraFrames++
  }
- effects(w,h)
+ if(s.fx!=='None')effects(w,h)
 }
 
 

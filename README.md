@@ -2,6 +2,12 @@
 
 A Three.js wallpaper studio for Windows and KDE Plasma 6. Customize the built-in animated fox and Pip avatar, bring your own media, or animate a model on a timeline.
 
+## Video playback on Windows (0.4.2)
+
+In Settings, Aura shares a decoder for the same muted library video at matching playback speeds. The larger display supplies the frames. Turn sharing off for independent playback. Fit video resolution is on by default. The optional 30 FPS setting reduces the encoded frame rate at normal playback speed.
+
+Windows prepares playback copies locally on first use. Studio keeps the original. Unsupported conversions and files over 256 MiB use the original resolution and frame rate. Clear video cache removes generated copies while preserving library assets. With Save memory enabled, Gaming mode releases paused decoders after 2.5 seconds and keeps a still frame until playback resumes.
+
 ## 0.4 for Windows
 
 - Per-display smart idle and lower memory use during pauses
@@ -45,7 +51,7 @@ The [user guide](README.txt) covers controls, privacy, supported formats, limita
 ## Release packaging
 
 Build the intended commit with `build.cmd`. From the repository root run
-`git archive --format=zip --prefix=Aura/ --add-file=Aura.exe -o ../Aura-0.4.1-Windows.zip HEAD`.
+`git archive --format=zip --prefix=Aura/ --add-file=Aura.exe -o ../Aura-0.4.2-Windows.zip HEAD`.
 Test the extracted copy with `Aura.exe --test --gaming-test` and
 `Aura.exe --check --startup`. For a future release, bump the version in
 Updates.cs, ui/app.js and the guides. Use a stable tag such as `v0.4.2`
