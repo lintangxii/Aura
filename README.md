@@ -12,6 +12,14 @@ A Three.js wallpaper studio for Windows and KDE Plasma 6. Customize the built-in
 - An on-device workshop and optional loopback catalog with a moderation queue
 - Optional Spotify sign-in via PKCE. Register `http://127.0.0.1:43821/aura` and supply the public client ID in Settings. Never commit secrets.
 
+## Character lighting
+
+In **Studio → Camera**, choose **Studio** shading for cel shadows, hair highlights and dark edges on standard glTF materials. **Classic** restores the original material lighting. Studio is the default for scenes without a saved shading choice. Custom avatar shaders keep their own shading.
+
+Set **Ink outline** from 0 to 3 px in Studio shading. The default 1 px stroke follows silhouettes and overlapping surfaces. Set it to 0 to skip the extra rendering pass.
+
+Enable **Match background light** to blend the key, fill and rim lights with the visible background. Start at 40% for a subtle tint. The strength slider also controls how much background brightness affects the model. Video colors update gradually. Set strength to zero to return to manual lighting.
+
 ## Ubuntu with KDE Plasma 6
 
 The Plasma wallpaper uses Qt WebEngine and runs on Wayland. The development environment uses Ubuntu 26.04, Plasma 6.6 and Qt 6.10. Install `qml6-module-qtwebengine` and `kpackagetool6` if missing.

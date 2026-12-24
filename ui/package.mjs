@@ -5,7 +5,7 @@ const limits={...pose,speed:[.25,3],duration:[2,60],density:[0,150],volume:[0,10
  wind:[0,100],bright:[0,180],blur:[0,20],fabricSize:[40,160],damping:[1,24],
  mountY:[-100,100],tolerance:[0,250],lx:[-100,100],ly:[-100,100],lsize:[5,250],
  lopacity:[0,100],saturation:[0,200],hue:[-180,180],sun:[-180,180],glow:[0,30],
- rough:[0,100],metal:[0,100],shadow:[0,100]}
+ outline:[0,3],matchStrength:[0,100],rough:[0,100],metal:[0,100],shadow:[0,100]}
 function validateNumbers(object,spec,required){
  for(const [key,[min,max]] of Object.entries(spec)){
   if(!required&&!Object.hasOwn(object,key))continue
@@ -31,6 +31,7 @@ export function validatePackage(scene,files,bytes){
     Boolean(scene.model&&!['fox','pip'].includes(scene.model))!==seen.has('model'))
   throw Error('Missing model or image layer')
  validateNumbers(scene,limits,false)
+ if(scene.shading!==undefined&&!["Classic","Studio"].includes(scene.shading))throw Error("Invalid shading mode")
  if(scene.fps!==undefined&&![24,30,60].includes(scene.fps))throw Error('Invalid frame rate')
  const {widgets=[],keys=[]}=scene
  if(!Array.isArray(widgets)||widgets.length>9||!Array.isArray(keys)||keys.length>300)
