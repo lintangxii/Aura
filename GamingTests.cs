@@ -76,6 +76,10 @@ partial class Aura {
         }
     }
     async Task Benchmark(){
+        var games=new GameDetector("Custom Racer.exe, -dota2.exe, -Ignored-Win64-Shipping");
+        Require(games.Matches("CUSTOM RACER",null)&&games.Matches("CS2",null)&&games.Matches("supertuxkart",null),"Game detection names");
+        Require(!games.Matches("Dota2",null)&&!games.Matches("Ignored-Win64-Shipping",null),"Game exclusion");
+        Require(!games.Matches("steam",null)&&!games.Matches("javaw",null)&&!games.Matches("EpicGamesLauncher",null),"Launcher or generic runtime detected");
         Require(Is3DEngine("pid_1_engtype_3d")&&Is3DEngine("pid_2_engtype_3D")&&!Is3DEngine("pid_1_engtype_copy"),"GPU engine detection");
         using(var window=new Form{FormBorderStyle=FormBorderStyle.None,ShowInTaskbar=false,StartPosition=FormStartPosition.Manual,Bounds=new Rectangle(-12000,-12000,800,600)}){
             window.Show();
@@ -94,6 +98,21 @@ partial class Aura {
         Require(surfaces[0].sleeping&&surfaces.Where(p=>p.Key!=0).All(p=>!p.Value.sleeping),"Covered-display scope");
         surfaces[0].autoPause=false;CheckForeground();
         Require(!surfaces[0].sleeping,"Scene override ignored");
+        SetDetectedGame("First");
+        Require(surfaces.Values.All(a=>a.sleeping),"Game did not suspend every display");
+        simulatedGame=null;SetDetectedGame("Second");
+        Require(previewSleeping&&surfaces.Values.All(a=>a.sleeping),"Resumed between games");
+        SetManualGame(true);SetDetectedGame("");
+        Require(surfaces.Values.All(a=>a.sleeping),"Game exit cleared manual Gaming mode");
+        SetDetectedGame("First");SetManualGame(false);
+        Require(surfaces.Values.All(a=>a.sleeping),"Manual switch overrode running game");
+        surfaces[0].paused=true;
+        SetDetectedGame("");
+        Require(!previewSleeping&&surfaces.Values.All(a=>!a.sleeping)&&surfaces[0].paused,"Last game exit lost pause state");
+        surfaces[0].paused=false;
+        simulatedGame=Screen.PrimaryScreen.Bounds;surfaces[0].autoPause=true;
+        SetDetectedGame("First");SetDetectedGame("");
+        Require(surfaces[0].sleeping,"Game exit overrode fullscreen pause");
         SetManualGame(true);simulatedGame=null;CheckForeground();
         Require(surfaces.Values.All(a=>a.sleeping),"Windowed gaming mode");
         surfaces[0].autoPause=true;allDisplays=true;
@@ -101,6 +120,6 @@ partial class Aura {
         Require(!surfaces[0].sleeping&&surfaces[0].paused,"Lost manual pause");
         surfaces[0].paused=false;Sync(surfaces[0]);
         Require(await Measure("resumed")>0,"Rendering failed to resume");
-        File.AppendAllText(Path.Combine(testPath,"pass.txt")," gaming");
+        File.AppendAllText(Path.Combine(testPath,"pass.txt")," gaming auto-detection");
     }
 }

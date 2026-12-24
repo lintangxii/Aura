@@ -145,7 +145,7 @@ partial class Aura : Form {
         if(!test){
             var menu=new ContextMenuStrip();
             menu.Items.Add("Open Aura",null,delegate{Restore();});
-            gameSwitch=new ToolStripMenuItem("Gaming mode (all displays)"){CheckOnClick=true};
+            gameSwitch=new ToolStripMenuItem("Gaming mode (manual)"){CheckOnClick=true};
             gameSwitch.Click+=delegate{SetManualGame(gameSwitch.Checked);};
             menu.Items.Add(gameSwitch);
             menu.Items.Add("Pause / resume",null,delegate{Toggle();});
@@ -155,6 +155,8 @@ partial class Aura : Form {
             tray.DoubleClick+=delegate{Restore();};
             Resize+=delegate{if(WindowState==FormWindowState.Minimized && surfaces.Count>0) Hide();};
         }
+        gameTimer.Tick+=delegate{ScanGames();};
+        FormClosing+=delegate{detector=null;gameTimer.Dispose();};
         timer.Tick+=Tick;timer.Start();meter.Tick+=Stats;meter.Start();
         FormClosing+=delegate{timer.Stop();meter.Stop();spotify.Close();Stop();if(endpoint!=null)endpoint.Dispose();if(devices!=null)devices.Dispose();if(tray!=null)tray.Dispose();};
     }
@@ -218,6 +220,8 @@ partial class Aura : Form {
             if(v==view){
                 if(msg.StartsWith("select ")){int j;if(int.TryParse(msg.Substring(7),out j)&&j>=0&&j<Screens.Length){selected=j;Status();}}
                 if(msg=="game on"||msg=="game off")SetManualGame(msg=="game on");
+                if(msg=="detect off")ConfigureDetection(null);
+                if(msg.StartsWith("detect on "))ConfigureDetection(msg.Substring(10));
                 if(msg=="scope all"||msg=="scope covered"){allDisplays=msg=="scope all";CheckForeground();}
                 if(msg=="preview on"||msg=="preview off")previewVisible=msg=="preview on";
                 if(msg=="apply")await Apply();
@@ -234,6 +238,7 @@ partial class Aura : Form {
                 if(msg=="ready"){
                     Setup();Post(previewSleeping?"suspend":"wake");
                     if(manualGame)Post("game on");
+                    Post("detected "+detectedGame);
                     if(check){
                         await System.Threading.Tasks.Task.Delay(1250);
                         var ui=await c.ExecuteScriptAsync("JSON.stringify([document.querySelector('h1').innerText,document.querySelectorAll('.tile').length,document.querySelector('.hero').innerText])");
@@ -330,14 +335,15 @@ partial class Aura : Form {
             if((!desktop&&CoversDisplay(w,b))||CoversDisplay(GetAncestor(WindowFromPoint(center),2),b))covered.Add(b);
         }
         bool fullscreen=covered.Count>0;
-        bool suspend=manualGame||fullscreen||(!test&&(!Visible||WindowState==FormWindowState.Minimized));
+        bool gaming=manualGame||detectedGame!="";
+        bool suspend=gaming||fullscreen||(!test&&(!Visible||WindowState==FormWindowState.Minimized));
         if(suspend!=previewSleeping){
             previewSleeping=suspend;
             Post(suspend?"suspend":"wake");
         }
         foreach(var a in surfaces.Values){
             if(a.loading||a.desk.IsDisposed||!a.desk.IsHandleCreated)continue;
-            bool sleep=manualGame||a.autoPause&&fullscreen&&(allDisplays||covered.Contains(a.bounds));
+            bool sleep=gaming||a.autoPause&&fullscreen&&(allDisplays||covered.Contains(a.bounds));
             if(sleep!=a.sleeping){
                 a.sleeping=sleep;Sync(a);
                 Surface current;

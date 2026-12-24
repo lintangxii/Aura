@@ -1,4 +1,4 @@
-﻿AURA   /   0.3.4   •   Windows x64 preview
+﻿AURA   /   0.3.5   •   Windows x64 preview
 
 Run Aura.exe from the extracted Aura folder. Keep the DLLs and ui folder with it.
 Requires .NET Framework 4.8, Edge WebView2 Runtime and WebGL 2 for 3D.
@@ -46,12 +46,23 @@ STUDIO
   focus moves to another monitor. An overlay covering the center of an
   unfocused game can interfere with detection. Use Gaming mode in that case.
   Settings defaults to pausing eligible scenes on all displays. Choose
-  Pause covered display to keep other screens running. For windowed games,
-  turn on Gaming mode in the tray menu or Settings. This pauses all scenes
-  until you turn it off or exit Aura. Manually paused scenes stay paused.
-  The Home screen shows when Gaming mode or a fullscreen app has paused
-  playback. A hidden game can still use the GPU. If you want to pause
-  wallpapers during a background race or benchmark, use Gaming mode.
+  Pause covered display to keep other screens running.
+• Settings → Gaming automatically pauses all displays and the preview
+  while a recognized game is running, even when minimized or in the
+  background. This is on by default and independent of fullscreen rules.
+  Playback resumes within a few seconds of the last game exiting unless
+  a manual or fullscreen pause still applies. A manual Gaming mode pause
+  stays on until you turn it off or exit Aura.
+  Home and Settings show the detected game.
+  Aura checks the current Windows session locally every two seconds.
+  It uses known executable names, Windows GameConfigStore entries,
+  and window titles for Java editions of Minecraft and Mindustry.
+  For a missed game, enter its executable name from Task Manager → Details
+  under Game exceptions and additions. To ignore one, prefix it with a
+  hyphen, for example MyRacer.exe, -OtherGame.exe. Leave the field to save.
+  Use the game executable, since a launcher may stay running after a game
+  closes. Adding javaw.exe explicitly includes every app using that name.
+  Rules stay in your local Aura settings. Detection never launches games.
 • Camera includes mouse parallax, a local time brightness cycle, a soft
   contact shadow, outline glow and light tint sampled when loading a scene.
 • Widgets are part of the wallpaper. Drag in Studio, then adjust size or

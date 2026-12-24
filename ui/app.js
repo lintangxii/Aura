@@ -83,8 +83,22 @@ function updateTimeline(now){
  if(page!=='Studio'||panel!=='Timeline'||now-lastTimeline<100)return
  lastTimeline=now;refreshTimeline()
 }
+let detectedGame=''
+function configureGames(){
+ send(localStorage.detectGames==='off'?'detect off':'detect on '+(localStorage.gameRules||''))
+}
+function detectionStatus(){
+ return detectedGame?'Gaming mode active · '+detectedGame:localStorage.detectGames==='off'?'Automatic detection off':'No game detected'
+}
+function gameSettings(){
+ return '<label><input id="detectGames" type="checkbox" '+(localStorage.detectGames==='off'?'':'checked')+'> Automatically pause all displays for games</label>'+
+ '<p id="gameStatus">'+esc(detectionStatus())+'</p><p>Includes windowed and background games. Resumes when the last game exits.</p>'+
+ '<label>Game exceptions and additions<input class="wide" id="gameRules" maxlength="1024" placeholder="MyGame.exe, -Ignored.exe" value="'+esc(localStorage.gameRules||'')+'"></label>'+
+ '<p>Separate executable names with commas. Add a hyphen before a name to ignore it. Changes save when you leave the field.</p>'+
+ '<label><input id="gaming" type="checkbox" '+(gaming?'checked':'')+'> Keep paused manually</label><p>Stays paused after games close. Also available from the tray.</p>'
+}
 function settings(){
- return '<div class="prefs"><div class="panel"><h2>Gaming</h2><label><input id="gaming" type="checkbox" '+(gaming?'checked':'')+'> Pause all rendering now</label><p>For windowed games. Resume here or from the tray.</p><label>When an app goes fullscreen<select id="scope">'+options(['Pause all displays','Pause covered display'],localStorage.scope||'Pause all displays')+'</select></label><p>Uses each scene’s fullscreen pause setting.</p><hr><h2>Desktop</h2><label>Target display'+monitorMenu()+'</label><br>'+controls()+
+ return '<div class="prefs"><div class="panel"><h2>Gaming</h2>'+gameSettings()+'<label>When an app goes fullscreen<select id="scope">'+options(['Pause all displays','Pause covered display'],localStorage.scope||'Pause all displays')+'</select></label><p>Uses each scene’s fullscreen pause setting.</p><hr><h2>Desktop</h2><label>Target display'+monitorMenu()+'</label><br>'+controls()+
  '<label><input type="checkbox" id="boot" '+(boot?'checked':'')+'> Launch Aura at sign-in</label><p>Restores saved display assignments.</p><hr><h2>Appearance</h2><label>Interface<select id="appearance">'+options(['Midnight','OLED','Light'],localStorage.theme||'Midnight')+'</select></label><label>Accent <input type="color" id="accent" value="'+(localStorage.accent||'#c79aff')+'"></label><label><input type="checkbox" id="match" '+(localStorage.match==='yes'?'checked':'')+'> Match scene accent</label>'+spotifyControls()+'</div>'+
  '<div class="panel"><h2>Playlist</h2><p>Pick wallpapers in playback order. Starts on '+liveLabel()+'.</p><label>Minutes per wallpaper<input type="number" id="minutes" min="1" max="1440" value="'+(localStorage['minutes'+monitor]||15)+'"></label><br>'+row(btn('rotate','Start rotation','Animation','primary'),btn('noRotate','Stop'))+'<hr>'+[...saved,...originals].map((a,i)=>'<label><input type="checkbox" data-playlist="'+i+'" '+(playlist().includes(key(a))?'checked':'')+'> '+esc(a.name)+'</label>').join('')+'</div></div>'
 }
@@ -305,6 +319,7 @@ const apply=()=>row(displays.length>1?monitorMenu():'',btn('apply','Apply wallpa
 let list=[],fav=JSON.parse(localStorage.fav||'[]')
 let displaySleeping=false
 function playbackLabel(){
+ if(detectedGame)return 'Gaming mode · '+detectedGame+' · Paused'
  if(gaming)return 'Paused by Gaming mode'
  if(status==='off')return 'Preview'
  if(status==='paused')return 'Paused on '+liveLabel()
@@ -560,6 +575,12 @@ async function act(k){
  }
 }
 main.onclick=e=>{let k=e.target.closest('button')?.dataset.act;if(k)act(k).catch(error)}
+main.onchange=e=>{
+ if(e.target.id==='gameRules'){
+ localStorage.gameRules=e.target.value.trim()
+ configureGames()
+ }
+}
 main.oninput=e=>{
  const a=e.target,k=a.dataset.key
  if(a.id==='monitor'){if(status==='loading'){a.value=monitor;return toast('Please wait for the current wallpaper.')}monitor=+a.value;send('select '+monitor);applied=savedFor();if(page==='Home')return navigate('Home',applied||originals[0]);return draw()}
@@ -567,6 +588,12 @@ main.oninput=e=>{
  if(a.id==='match'){localStorage.match=a.checked?'yes':'no';return theme()}
  if(a.id==='accent'){localStorage.accent=a.value;return theme()}
  if(a.id==='gaming')return send(a.checked?'game on':'game off')
+ if(a.id==='detectGames'){
+ localStorage.detectGames=a.checked?'on':'off'
+ configureGames()
+ $('#gameStatus').textContent=detectionStatus()
+ return
+ }
  if(a.id==='scope'){localStorage.scope=a.value;send(a.selectedIndex?'scope covered':'scope all');return}
  if(a.id==='boot')return send('startup '+(a.checked?'yes':'no'))
  if(a.id==='seek'){scrub(+a.value/1000);$('#stamp').textContent=(at*state.duration).toFixed(1)+' s';const b=$('[data-act="play"]');b.innerHTML=icon('Animation')+'Play';return}
@@ -629,6 +656,12 @@ stage.onwheel=e=>{if(page==='Studio'&&state.model&&!wall){state.scale=Math.max(5
 bridge.addEventListener('message',e=>{
  let m=e.data
  if(m==='suspend'||m==='wake'){suspendScene(m==='suspend');return}
+ if(m.startsWith('detected ')){
+ detectedGame=m.slice(9)
+ if($('#gameStatus'))$('#gameStatus').textContent=detectionStatus()
+ refreshPlaybackLabel()
+ return
+ }
  if(m.startsWith('sleep ')){
  const [,id,value]=m.split(' ')
  if(+id===monitor){displaySleeping=value==='yes';refreshPlaybackLabel()}
@@ -638,7 +671,7 @@ bridge.addEventListener('message',e=>{
  gaming=m==='game on'
  refreshPlaybackLabel()
  if($('#gaming'))$('#gaming').checked=gaming
- toast(gaming?'Gaming mode on · Rendering paused':'Gaming mode off')
+ toast(gaming?'Manual pause on':detectedGame?'Still paused for '+detectedGame:'Manual pause off')
  return
  }
  if(test&&m==='test-workshop'){workshopTest=true;return}
@@ -681,6 +714,7 @@ bridge.addEventListener('message',e=>{
 if(wall){document.body.className='wall';await openScene(pending())}
 else{
  send(localStorage.scope==='Pause covered display'?'scope covered':'scope all')
+ configureGames()
  await navigate('Home',state);send('ready')
 }
 if(test||wall)window.auraFrames=0
@@ -694,6 +728,9 @@ async function regressions(wait){
  check($('#playbackLabel')?.textContent.includes('fullscreen'),'fullscreen pause label')
  gaming=true;refreshPlaybackLabel()
  check($('#playbackLabel')?.textContent.includes('Gaming mode'),'gaming pause label')
+ detectedGame='Custom Racer';refreshPlaybackLabel()
+ check($('#playbackLabel')?.textContent.includes(detectedGame)&&detectionStatus().includes(detectedGame),'automatic game label')
+ detectedGame=''
  gaming=false;displaySleeping=false;refreshPlaybackLabel()
  check($('#playbackLabel')?.textContent.startsWith('Playing'),'resume label')
  status=initialStatus;refreshPlaybackLabel()

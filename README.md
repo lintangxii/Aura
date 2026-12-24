@@ -7,7 +7,8 @@ A Windows desktop wallpaper studio built with C#, WebView2 and Three.js. Customi
 - Offline U²-Net image cutouts with ONNX Runtime Web
 - Simulated cape and hair attachments with wind, gravity and body collisions
 - A native launcher dock with local-only app choices
-- Fullscreen pause across all displays or just the covered display, plus a tray switch for windowed games
+- Automatic Gaming mode for recognized games, including windowed and background games, with executable additions and exclusions
+- Separate fullscreen pause across all displays or just the covered display, plus a manual tray switch
 - An on-device workshop and optional loopback catalog with a moderation queue
 - Optional Spotify sign-in via PKCE. Register `http://127.0.0.1:43821/aura` and supply the public client ID in Settings. Never commit secrets.
 
