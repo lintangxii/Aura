@@ -1,6 +1,6 @@
 ﻿# Aura
 
-A Windows desktop wallpaper studio built with C#, WebView2 and Three.js. Customize the built-in animated fox and Pip avatar, bring your own media, or animate a model on a timeline.
+A Three.js wallpaper studio for Windows and KDE Plasma 6. Customize the built-in animated fox and Pip avatar, bring your own media, or animate a model on a timeline.
 
 ## 0.3
 
@@ -12,7 +12,18 @@ A Windows desktop wallpaper studio built with C#, WebView2 and Three.js. Customi
 - An on-device workshop and optional loopback catalog with a moderation queue
 - Optional Spotify sign-in via PKCE. Register `http://127.0.0.1:43821/aura` and supply the public client ID in Settings. Never commit secrets.
 
-## Run locally
+## Ubuntu with KDE Plasma 6
+
+The Plasma wallpaper uses Qt WebEngine and runs on Wayland. The development environment uses Ubuntu 26.04, Plasma 6.6 and Qt 6.10. Install `qml6-module-qtwebengine` and `kpackagetool6` if missing.
+
+1. Run `./build-plasma.sh --install` as your desktop user. Run without arguments to build only.
+2. Right-click the desktop, open **Desktop and Wallpaper**, choose **Aura** as the wallpaper type and click **Apply**.
+3. Right-click the desktop again and choose **Open Aura Studio**. Choose a scene in Library, customize it and click **Apply wallpaper**. Close Studio to leave the wallpaper running.
+4. Pause or resume from Home. Select another wallpaper type in Plasma to stop Aura. To uninstall after switching, run `kpackagetool6 --type Plasma/Wallpaper --remove local.aura.wallpaper`.
+
+Each display uses a separate local WebEngine profile. The Plasma version supports local scenes, the timeline and playlists. Windows game and fullscreen detection, tray controls, desktop cursor tracking, system audio and media integration, the launcher dock and Spotify are unavailable. Remote content is disabled for local pages. Package downloads and video codec support have not been verified.
+
+## Windows
 
 On Windows 11 x64 with the .NET Framework 4.8 compiler and Edge WebView2 Runtime, run `build.cmd` from a writable checkout. Open `Aura.exe` alongside its DLLs and `ui` folder. Start in **Library → Pip · Night Shift → Customize**.
 

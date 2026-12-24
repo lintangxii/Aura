@@ -8,3 +8,5 @@ workshop-data/
 *.log
 .vs/
 Thumbs.db
+
+/build/
