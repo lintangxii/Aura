@@ -1,4 +1,6 @@
 // Qt WebEngine shares storage between Studio and the wallpaper on this screen.
+// The installed editor can be newer than the long-lived wallpaper view.
+const rendererVersion='development'
 export function plasmaBridge(wall) {
  const events=new EventTarget()
  const emit=data=>events.dispatchEvent(new MessageEvent('message',{data}))
@@ -7,6 +9,10 @@ export function plasmaBridge(wall) {
  let request=null
  window.addEventListener('storage',({key,newValue})=>{
   if(wall){
+   if(key==='auraRenderer'&&newValue&&newValue!==rendererVersion){
+    location.reload()
+    return
+   }
    if(key==='auraApply'){
     request=newValue
     emit('reload')
@@ -24,6 +30,7 @@ export function plasmaBridge(wall) {
  })
  events.postMessage=message=>{
   if(message==='ready'){
+   if(!wall)localStorage.auraRenderer=rendererVersion
    delete localStorage.pending0
    status()
   }

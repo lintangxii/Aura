@@ -1,3 +1,5 @@
+import {drawModel,releaseOutline} from './outline.js'
+import {styleMaterial,resetLighting,updateLighting} from './lighting.js'
 import {Garments} from './simulation.js'
 let garments
 import * as T from 'three'
@@ -40,7 +42,7 @@ const layer=document.createElement('canvas'),paint=layer.getContext('2d')
 layer.id='cutout';stage.insertBefore(layer,fx)
 let photo=null
 export const backgroundPhoto=()=>photo
-let layerImage,signature,materials=[],contact,baseHeight,match='#ffffff'
+let layerImage,signature,materials=[],contact,baseHeight,rim
 function cutout(){
  if(!layerImage)return
  let key=s.keyColor+s.tolerance
@@ -56,22 +58,6 @@ function cutout(){
  p[i+3]*=Math.min(1,Math.max(0,(diff-s.tolerance)/18))
  }
  paint.putImageData(im,0,0)
-}
-async function lightFromScene(id){
- let im
- if(typeof s.bg==='number')im=el('atlas')
- else if(s.video)im=video
- else im=photo
- if(im.decode)await im.decode()
- if(id!==generation)return
- const c=document.createElement('canvas');c.width=c.height=12;const p=c.getContext('2d')
- if(typeof s.bg==='number')p.drawImage(im,s.bg%2*im.width/2,Math.floor(s.bg/2)*im.height/2,im.width/2,im.height/2,0,0,12,12)
- else p.drawImage(im,0,0,12,12)
- const pixels=p.getImageData(0,0,12,12).data
- const rgb=[0,0,0]
- for(let i=0;i<pixels.length;i+=4)for(let k=0;k<3;k++)rgb[k]+=pixels[i+k]
- const max=Math.max(1,...rgb)
- match='rgb('+rgb.map(v=>Math.round(95+160*v/max)).join(',')+')'
 }
 let scene,camera,renderer,pivot,light,ambient,mixer,action,animations=[],s={},generation=0,t=0,prev=0,px=0,py=0,paused=false
 export const clips=()=>animations.map((a,i)=>a.name||'Clip '+(i+1))
@@ -134,7 +120,7 @@ function init(){
  pivot=new T.Group()
  light=new T.DirectionalLight(0xffffff,2.1);light.position.set(3,5,4)
  ambient=new T.HemisphereLight(0xfffaff,0xb1b8fc,1.8)
- const rim=new T.DirectionalLight(0xb59bff,2);rim.position.set(-3,1,-2)
+ rim=new T.DirectionalLight(0xb59bff,2);rim.position.set(-3,1,-2)
  const canvas=document.createElement('canvas');canvas.width=canvas.height=128
  const ctx=canvas.getContext('2d'),g=ctx.createRadialGradient(64,64,0,64,64,64)
  g.addColorStop(0,'#000b');g.addColorStop(1,'#0000');ctx.fillStyle=g;ctx.fillRect(0,0,128,128)
@@ -149,6 +135,7 @@ export function memoryBudget(low){
  // Leave the last rendered frame on screen. Three.js reuploads assets on the next draw.
  trimTimer=setTimeout(()=>{
  if(!suspended||!renderer)return
+ releaseOutline()
  release(scene)
  renderer.renderLists.dispose()
  if(window.auraFrames!==undefined)window.auraTrimmed=renderer.info.memory.geometries
@@ -167,11 +154,11 @@ function release(o){
 export async function load(state){
  const id=++generation;s=state;t=0;paused=false
  garments?.dispose();garments=null
- if(pivot){release(pivot);pivot.clear();renderer.clear()}
+ if(pivot){releaseOutline();release(pivot);pivot.clear();renderer.clear()}
  mixer=null;action=null;animations=[];vrm=null;scrub=null
  video.pause();video.removeAttribute('src');video.load();video.style.display='none'
  for(const [key,u] of urls)if(key!==s.bg){URL.revokeObjectURL(u);urls.delete(key)}
- layerImage?.close();layerImage=null;layer.hidden=true;signature=null;materials=[];match='#ffffff'
+ layerImage?.close();layerImage=null;layer.hidden=true;signature=null;materials=[];resetLighting()
  photo=null;syncAnimatedImage();sky.style.cssText=''
  if(typeof s.bg==='number')sky.style.cssText=bg(s.bg)
  else{
@@ -199,7 +186,6 @@ export async function load(state){
  layer.width=img.width*f;layer.height=img.height*f;layer.hidden=false;cutout()
  }
  if(!s.model)return
- lightFromScene(id).catch(()=>{})
  if(!renderer)init()
  const manager=new T.LoadingManager()
  manager.setURLModifier(u=>{if(!/^(blob:|data:)/i.test(u))throw Error('Use a self-contained model with embedded textures.');return u})
@@ -211,7 +197,17 @@ export async function load(state){
  const factor=2.45/Math.max(size.x,size.y,size.z)
  if(!isFinite(factor))throw Error('The model has no visible geometry.')
  baseHeight=size.y*factor/2
- obj.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.color)materials.push([m,m.color.clone(),m.roughness,m.metalness])})
+ obj.traverse(n=>{
+  for(const m of [].concat(n.material||[])){
+   if(!m.color)continue
+   styleMaterial(m)
+   // The Warfarin hair mask contains fringe strands at ~40% opacity.
+   // The exported 50% cutoff leaves holes that the depth outline traces.
+   const fringe=m.userData.shader==='Qktu'&&m.userData.Q91f===2450&&
+    /_hair_/.test(m.name)&&!m.transparent&&m.alphaTest===.5
+   materials.push([m,m.color.clone(),m.roughness,m.metalness,fringe])
+  }
+ })
  const offset=new T.Group()
  offset.add(obj);offset.position.copy(box.getCenter(new T.Vector3())).negate()
  const scaled=new T.Group();scaled.scale.setScalar(factor);scaled.add(offset);pivot.add(scaled)
@@ -285,8 +281,8 @@ function frame(now){
  const a=s.keys?.length&&scrub===null?sample(s,t/s.duration%1):s
  camera.position.z=5*100/a.zoom
  camera.position.x=a.pan/30
- light.color.set(s.matchLight?match:s.tint)
- for(const [m,color,rough,metal] of materials){
+ for(const [m,color,rough,metal,fringe] of materials){
+ if(fringe)m.alphaTest=s.shading==='Studio' ? .22 : .5
  m.color.copy(color).multiply(new T.Color(s.paint))
  if(rough!==undefined)m.roughness=s.surface?s.rough/100:rough
  if(metal!==undefined)m.metalness=s.surface?s.metal/100:metal
@@ -296,7 +292,7 @@ function frame(now){
  contact.scale.set(2.6*a.scale/100,.37*a.scale/100,1)
  contact.position.set(a.x/30,-a.y/30-baseHeight*a.scale/100,-.02)
  light.position.set(Math.sin(s.sun*Math.PI/180)*5,4,Math.cos(s.sun*Math.PI/180)*5)
- light.intensity=a.light/40*(1+beat);ambient.intensity=a.light/60*daylight
+ updateLighting(s,typeof s.bg==='number'?el('atlas'):s.video?video:photo,now,camera.aspect,light,ambient,rim,a.light,beat,daylight)
  mixer.update(dt*s.speed)
  avatar(vrm,s,dt*s.speed,px,py,t,level)
  pivot.position.set(a.x/30,-a.y/30+(s.motion==='Float'?.16*Math.sin(t*2):s.motion==='Bounce'?.35*Math.abs(Math.sin(t*2)):0),0)
@@ -304,7 +300,7 @@ function frame(now){
  pivot.scale.setScalar(a.scale/100*(s.motion==='Pulse'?1+.05*Math.sin(t*3):1)*(1+beat*.1))
  el('gl').style.filter=s.glow?'drop-shadow(0 0 '+s.glow+'px '+s.tint+')':'none'
  garments?.update(s,dt*s.speed,t)
- renderer.render(scene,camera)
+ drawModel(renderer,scene,camera,s.shading==='Studio'?s.outline:0)
  if(window.auraFrames!==undefined)window.auraFrames++
  }
  effects(w,h)

@@ -152,6 +152,12 @@ partial class Aura {
         PerformanceSettings("performance memory");
         Require(surfaces[0].Awake,"Idle opt-out");
         simulatedWindows=null;PerformanceSettings("performance idle memory");
+        foreach(string mode in new[]{"Classic","Studio","Ink"}){
+            string args=mode=="Classic"?"'Classic',0":mode=="Studio"?"'Studio',0":"'Studio',1";
+            foreach(var v in new[]{view}.Concat(surfaces.Values.Select(s=>s.live)))
+                await v.CoreWebView2.ExecuteScriptAsync("window.auraStyle("+args+")");
+            Require(await Measure(mode)>0,"No frames in "+mode);
+        }
         simulatedGame=Screen.PrimaryScreen.Bounds;
         CheckForeground();
         Require(surfaces.Values.All(a=>a.sleeping)&&previewSleeping,"Fullscreen did not stop all displays");

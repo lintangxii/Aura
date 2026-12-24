@@ -7,6 +7,8 @@ stage=$(mktemp -d build/aura.XXXXXXXX)
 trap 'rm -rf "$stage"' EXIT
 cp -R plasma/. "$stage/"
 cp -R ui "$stage/contents/ui/web"
+version=$(sha256sum ui/*.js ui/*.mjs ui/index.html ui/style.css | sha256sum | cut -d' ' -f1)
+sed -i "s/const rendererVersion='development'/const rendererVersion='$version'/" "$stage/contents/ui/web/plasma.js"
 cp *LICENSE*.txt *license*.txt NOTICE.txt ONNX-notices.txt "$stage/"
 rm -rf "$package"
 mv "$stage" "$package"

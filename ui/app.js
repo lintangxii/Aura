@@ -21,7 +21,7 @@ let spotifyStatus='disconnected'
 function spotifyControls(){
  return '<hr><h3>Spotify</h3><p>'+esc(spotifyStatus)+'</p>'+(spotifyStatus==='connected'?btn('spotifyOff','Disconnect'):'<p>Register http://127.0.0.1:43821/aura as the redirect URI. Enter the public client ID only.</p><input class="wide" id="client" placeholder="Spotify client ID" maxlength="32" value="'+esc(localStorage.client||'')+'"><br><br>'+btn('spotifyOn','Connect Spotify'))+'<p>Uses the Music widget. Sign-in lasts until Aura exits.</p>'
 }
-const defaults={fabric:'Off',fabricSize:100,clothColor:'#8258ef',hairColor:'#632f71',mountY:0,damping:4,front:true,keyColor:'#00ff00',tolerance:0,lx:0,ly:0,lsize:100,lopacity:100,matchLight:false,shadow:40,paint:'#ffffff',surface:false,rough:60,metal:0,widgets:[],note:'',ink:'#ffffff',clock12:false,tracking:true,blink:true,physics:true,wind:0,expression:'relaxed',reactive:false,parallax:false,dayNight:false,fit:'cover',volume:0,saturation:100,hue:0,tint:'#ffffff',sun:35,glow:0,keys:[],duration:12,zoom:100,pan:0,city:'',weatherText:'',autoPause:true,collection:''}
+const defaults={fabric:'Off',fabricSize:100,clothColor:'#8258ef',hairColor:'#632f71',mountY:0,damping:4,front:true,keyColor:'#00ff00',tolerance:0,lx:0,ly:0,lsize:100,lopacity:100,shading:'Studio',outline:1,matchStrength:65,matchLight:false,shadow:40,paint:'#ffffff',surface:false,rough:60,metal:0,widgets:[],note:'',ink:'#ffffff',clock12:false,tracking:true,blink:true,physics:true,wind:0,expression:'relaxed',reactive:false,parallax:false,dayNight:false,fit:'cover',volume:0,saturation:100,hue:0,tint:'#ffffff',sun:35,glow:0,keys:[],duration:12,zoom:100,pan:0,city:'',weatherText:'',autoPause:true,collection:''}
 const panels=['Model','Animation','Physics','Timeline','Background','Layers','Effects','Widgets','Camera','Audio']
 const widgetKinds=['Clock','Analog','Calendar','System','Notes','Music','Visualizer','Weather','Launcher']
 let bootSelect=false,widgetIndex=0,at=0,displays=['Primary'],monitor=Number(location.hash.slice(1))||0,boot=false,queue=[],delay=0
@@ -99,7 +99,7 @@ function gameSettings(){
  '<p>Separate executable names with commas. Add a hyphen before a name to ignore it. Changes save when you leave the field.</p>'+
  '<label><input id="gaming" type="checkbox" '+(gaming?'checked':'')+'> Keep paused manually</label><p>Stays paused after games close. Also available from the tray.</p>'
 }
-let automatic=false,updateText='Version 0.4.0'
+let automatic=false,updateText='Version 0.4.1'
 const enabled=(id,initial)=>localStorage[id]===undefined?initial:localStorage[id]==='on'
 const setting=(id,name,initial=true)=>'<label><input type="checkbox" id="'+id+'" '+(enabled(id,initial)?'checked':'')+'> '+name+'</label>'
 function sendPerformance(){
@@ -111,7 +111,7 @@ function performancePanel(){
  setting('hideDock','Hide dock until pointer approaches',false)+'<hr>'
 }
 function updatePanel(){
- return '<hr><h2>Updates · 0.4.0</h2><label><input type="checkbox" id="automatic" '+(automatic?'checked':'')+'> Install stable updates automatically</label>'+
+ return '<hr><h2>Updates · 0.4.1</h2><label><input type="checkbox" id="automatic" '+(automatic?'checked':'')+'> Install stable updates automatically</label>'+
  '<p>Check GitHub daily. Verified updates take effect on the next launch.</p><p id="updateText">'+esc(updateText)+'</p>'+
  row(btn('checkRelease','Check now'),btn('accessRelease','GitHub access'))+btn('resetRelease','Use original version on next launch','','flat')
 }
@@ -376,7 +376,7 @@ function props(){
 
  Widgets:widgetControls(),
  Audio:'<p>Use local playback levels to animate the scene. No microphone or recording.</p>'+check('reactive','React to system audio')+'<br><meter id="peak" max="1" value="0"></meter><hr>'+(state.video?slider('volume','Video volume',0,100,1,'%'):'<p>Import a video for a soundtrack.</p>'),
- Camera:slider('zoom','Zoom',50,220,1,'%')+slider('pan','Camera pan',-80,80)+check('parallax','Mouse parallax')+slider('sun','Light angle',-180,180,1,'°')+color('tint','Key light')+check('matchLight','Match background light')+slider('shadow','Contact shadow',0,100,1,'%')+slider('glow','Outline glow',0,30)+check('dayNight','Local day / night cycle'),
+ Camera:select('shading','Shading',['Studio','Classic'])+slider('outline','Ink outline',0,3,1,' px')+slider('zoom','Zoom',50,220,1,'%')+slider('pan','Camera pan',-80,80)+check('parallax','Mouse parallax')+slider('sun','Light angle',-180,180,1,'°')+color('tint','Key light')+check('matchLight','Match background light')+slider('matchStrength','Match strength',0,100,1,'%')+slider('shadow','Contact shadow',0,100,1,'%')+slider('glow','Outline glow',0,30)+check('dayNight','Local day / night cycle'),
  Animation:has? (E.clips().length?select('clip','Embedded clip',[...E.clips(),'No clip'],true)+check('loop','Loop animation'):'<p>No embedded animation. Choose a motion preset.</p>')+select('motion','Motion preset',['Still','Float','Spin','Sway','Pulse','Bounce'])+speed()+check('follow','Follow cursor')+(E.isAvatar()?'<hr><h3>Avatar</h3>'+check('tracking','Head and eye tracking')+check('blink','Auto blink')+select('expression','Expression',['neutral','happy','sad','angry','surprised','relaxed'])+check('physics','Spring bones')+slider('wind','Wind',0,100):'')+'<hr>'+btn('restart','Restart clip','Animation'):'<p>Add a model to animate it.</p><br>'+modelButton()+'<br><br>'+btn('fox','Use demo fox'),
  Model:(has?'<p>'+esc(state.modelName)+'</p>'+slider('scale','Scale',5,300,1,'%')+slider('x','Horizontal',-100,100)+slider('y','Vertical',-65,65)+slider('yaw','Rotation',-180,180,1,'°')+slider('pitch','Tilt',-180,180,1,'°')+slider('light','Lighting',0,200,1,'%')+color('paint','Material tint')+check('surface','Override surface')+slider('rough','Roughness',0,100)+slider('metal','Metallic',0,100)+btn('remove','Remove model')+'<hr>':'')+modelButton()+'<br><br>'+btn('fox','Use demo fox')+'<br><br>'+btn('pip','Use Pip avatar'),
  Background:'<label>Collection<input id="collection" maxlength="36" placeholder="Optional name" value="'+esc(state.collection)+'"></label><br><p>'+esc(state.bgName||names[state.bg])+'</p><br>'+media()+(typeof state.bg==='string'&&!state.video?'<br><br>'+btn('lift','Lift subject','Studio'):'')+select('fit','Image / video fit',['cover','contain','fill'])+slider('saturation','Saturation',0,200,1,'%')+slider('hue','Hue',-180,180)+slider('bright','Brightness',0,180,1,'%')+slider('blur','Blur',0,20,1,' px')+speed(),
@@ -395,12 +395,19 @@ function clock(){
  if($('#clock'))$('#clock').innerHTML='<h2>'+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+'</h2><p>'+new Date().toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'})+'</p>'
 }
 if(!wall)setInterval(()=>{if(!blocked)clock()},10000)
+function lightingControls(){
+ for(const [key,active] of [['outline',state.shading==='Studio'],['matchStrength',state.matchLight]]){
+ const input=$('[data-key="'+key+'"]')
+ if(input){input.disabled=!active;input.parentElement.style.opacity=active?'1':'.55'}
+ }
+}
 function draw(){
  if(wall)return
  list=filterList();theme()
  const fullscreen=document.body.classList.contains('full')
  if(!fullscreen)document.body.append(stage)
  main.innerHTML=page==='Studio'?studio():showMenu(page)+'<section><div class="header"><h1>'+ (page==='Home'?('Good '+(new Date().getHours()<12?'morning':new Date().getHours()<18?'afternoon':'evening')):favorites?'Favorites':page)+'</h1><input id="search" placeholder="Search wallpapers" value="'+esc(search)+'"></div>'+content()+'</section>'
+ if(page==='Studio'&&panel==='Camera')lightingControls()
  const mount=$('.mount')
  if(!fullscreen)mount?.prepend(stage)
  clock()
@@ -650,6 +657,7 @@ main.oninput=e=>{
  $('#stamp').textContent=(at*state.duration).toFixed(1)+' s'
  }
  if(k==='volume'&&state.video){$('video').muted=!state.volume;if(playing&&!blocked&&!hiddenPage)$('video').play().catch(error)}
+ if(k==='shading'||k==='matchLight')lightingControls()
  if(k==='clip'||k==='loop')E.playClip()
 }
 function exitFull(){if(document.body.classList.contains('full')){document.body.classList.remove('full');draw()}}
@@ -755,12 +763,24 @@ else{
  await navigate('Home',state);send('ready')
 }
 if(test||wall)window.auraFrames=0
+if(window.auraBenchmark)window.auraStyle=(shading,outline)=>{
+ Object.assign(state,{shading,outline,matchLight:false})
+}
 E.start(wall?null:updateTimeline)
 async function regressions(wait){
  const failures=[]
  let total=0
  const check=(pass,name)=>{total++;if(!pass)failures.push(name)}
  check(performancePanel().includes('smartIdle')&&performancePanel().includes('saveMemory')&&updatePanel().includes('checkRelease'),'performance and update settings')
+ await act('Studio');await act('Camera')
+ input('[data-key="shading"]','Classic')
+ check($('[data-key="outline"]').disabled,'Classic disables the ink pass')
+ input('[data-key="shading"]','Studio')
+ check(!$('[data-key="outline"]').disabled,'Studio enables ink')
+ const toggle=$('[data-key="matchLight"]')
+ toggle.click();check($('[data-key="matchStrength"]').disabled!==toggle.checked,'background strength control')
+ toggle.click()
+ await act('Home')
  const initialStatus=status
  status='active';displaySleeping=true;refreshPlaybackLabel()
  check($('#playbackLabel')?.textContent.includes('fullscreen'),'fullscreen pause label')
@@ -773,7 +793,7 @@ async function regressions(wait){
  gaming=false;displaySleeping=false;refreshPlaybackLabel()
  check($('#playbackLabel')?.textContent.startsWith('Playing'),'resume label')
  status=initialStatus;refreshPlaybackLabel()
- const input=(selector,value)=>{
+ function input(selector,value){
  const el=$(selector)
  el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}))
  }
@@ -937,6 +957,23 @@ if(test){
  await save();await act('Library');document.querySelector('aside').hidden=true;await wait(400);send('libraryShot');await wait(550);await act('edit')
  if(!ready||state.clip!==2||state.bg!==1)throw Error('Scene did not round trip')
  const orig=structuredClone(state)
+ if(window.auraBenchmark){
+ await act('Camera')
+ scrub(.25)
+ state.fx='None';state.follow=false
+ let previous=''
+ for(const [shading,outline,matchLight,shot] of [
+ ['Classic',0,false,'classicShot'],['Studio',0,false,'studioShot'],
+ ['Studio',1,false,'inkShot'],['Studio',1,true,'matchShot']]){
+ Object.assign(state,{shading,outline,matchLight,matchStrength:65})
+ draw();$('aside').hidden=true
+ await wait(420)
+ const image=snapshot()
+ if(image===previous||$('#gl').getContext('webgl2').getError())throw Error('Render comparison failed: '+shot)
+ previous=image;send(shot);await wait(250)
+ }
+ await navigate('Studio',orig)
+ }
  await act('Timeline');scrub(0);state.x=-40;await act('keyframe');scrub(1);state.x=40;await act('keyframe')
  if(sample(state,.5).x!==0)throw Error('Keyframe interpolation')
  await act('Widgets');await act('add:Clock');await act('add:System')

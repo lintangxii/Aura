@@ -176,6 +176,7 @@ partial class Aura : Form {
         v.Dock=DockStyle.Fill; v.DefaultBackgroundColor=BackColor;
         await v.EnsureCoreWebView2Async(env);
         var c=v.CoreWebView2;
+        if(benchmark)await c.AddScriptToExecuteOnDocumentCreatedAsync("window.auraBenchmark=true");
         c.SetVirtualHostNameToFolderMapping("aura.local",Path.Combine(root,"ui"),CoreWebView2HostResourceAccessKind.Deny);
         c.Settings.AreDefaultContextMenusEnabled=false;
         c.Settings.AreDevToolsEnabled=false;
@@ -189,7 +190,7 @@ partial class Aura : Form {
             Surface surface=surfaces.Values.FirstOrDefault(a=>a.live==v);
             if(test){
                 if(msg=="ready"){Setup();if(Environment.GetCommandLineArgs().Contains("--workshop-test"))Post("test-workshop");}
-                if(msg=="homeShot"||msg=="libraryShot"||msg=="avatarShot"||msg=="widgetsShot"){
+                if(msg=="classicShot"||msg=="studioShot"||msg=="matchShot"||msg=="inkShot"||msg=="homeShot"||msg=="libraryShot"||msg=="avatarShot"||msg=="widgetsShot"){
                     using(var output=File.Create(Path.Combine(testPath,msg+".png")))await c.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,output);
                     return;
                 }
@@ -460,8 +461,8 @@ partial class Aura : Form {
             if(!first){if(test||check||args.Contains("--startup"))return;MessageBox.Show("Aura is already running. Check the system tray.");return;}
             Application.EnableVisualStyles();if(test)File.WriteAllText(Path.Combine(testPath,"trace.log"),"start ");if(test||check)Application.ThreadException+=(o,e)=>{
                 Environment.ExitCode=1;
-                File.WriteAllText(Path.Combine(testPath,"error.txt"),e.Exception.ToString());
-                Application.Exit();
+                File.AppendAllText(Path.Combine(testPath,"error.txt"),e.Exception.ToString()+Environment.NewLine);
+                Application.ExitThread();
             };
             Application.Run(new Aura(args.Contains("--startup")));
         }

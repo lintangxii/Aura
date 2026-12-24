@@ -1,4 +1,4 @@
-﻿AURA   /   0.4.0   •   Windows x64 preview
+﻿AURA   /   0.4.1   •   Windows x64 preview
 
 Run Aura.exe from the extracted Aura folder. Keep the DLLs and ui folder with it.
 Requires .NET Framework 4.8, Edge WebView2 Runtime and WebGL 2 for 3D.
@@ -63,6 +63,10 @@ STUDIO
   Use the game executable, since a launcher may stay running after a game
   closes. Adding javaw.exe explicitly includes every app using that name.
   Rules stay in your local Aura settings. Detection never launches games.
+• Studio → Camera offers Studio and Classic shading. Studio uses a
+  depth-based ink outline. Set Ink outline to 0 px to skip that extra
+  render pass. Match background light blends the backdrop into the lights
+  on the model. A strength of 0 skips backdrop sampling.
 • Camera includes mouse parallax, a local time brightness cycle, a soft
   contact shadow, outline glow and light tint sampled when loading a scene.
 • Widgets are part of the wallpaper. Drag in Studio, then adjust size or
@@ -172,7 +176,8 @@ directory on Windows 11 with the .NET Framework compiler. If Windows blocks
 compilation under Documents, copy the folder to a temporary build directory.
 Aura.exe --check checks normal startup using a temporary profile.
 Aura.exe --check --startup checks quiet tray launch and display restoration.
-Aura.exe --test --gaming-test also simulates fullscreen and windowed play.
+Aura.exe --test --gaming-test compares Classic, Studio and 1 px ink
+on the same animated scene, then checks fullscreen pause and recovery.
 See %TEMP%\AuraTestView\performance.txt for CPU and render frame counts
 and GPU measurements where available. This does not measure game FPS.
 Aura.exe --test uses a separate profile. It runs editor regression
