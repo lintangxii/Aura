@@ -201,6 +201,15 @@ partial class Aura : Form {
             if(!e.Source.StartsWith("https://aura.local/index.html"))return;
             string msg=e.TryGetWebMessageAsString();
             Surface surface=surfaces.Values.FirstOrDefault(a=>a.live==v);
+            if(v==view&&(!test||testingVideo)&&msg.StartsWith("apply-screen ")){
+                int target;
+                if(!int.TryParse(msg.Substring(13),out target))return;
+                Surface existing;
+                if(target<0||target>=Screens.Length||(surfaces.TryGetValue(target,out existing)&&existing.loading)){
+                    Post("screen-result "+target+" failed");return;
+                }
+                await Apply(target);return;
+            }
             if(test){
                 if(msg=="ready"){Setup();if(Environment.GetCommandLineArgs().Contains("--workshop-test"))Post("test-workshop");}
                 if(msg=="classicShot"||msg=="studioShot"||msg=="matchShot"||msg=="inkShot"||msg=="homeShot"||msg=="libraryShot"||msg=="avatarShot"||msg=="widgetsShot"){
@@ -209,7 +218,7 @@ partial class Aura : Form {
                 }
                 if(msg.StartsWith("fail")){Fail(msg);return;}
                 if(surface!=null && msg=="loaded"){
-                    if(testingVideo){surface.loading=false;Sync(surface);return;}
+                    if(testingVideo){surface.loading=false;Sync(surface);ScreenApplied(surface);return;}
                     await System.Threading.Tasks.Task.Delay(800);
                     string info=await c.ExecuteScriptAsync("JSON.stringify([innerWidth,innerHeight,document.querySelector('#gl').width])");
                     string expected="["+surface.bounds.Width+","+surface.bounds.Height+","+surface.bounds.Width+"]";
@@ -313,7 +322,7 @@ partial class Aura : Form {
                 }
                 if(msg.StartsWith("features ")){surface.audio=msg.Contains("audio");surface.music=msg.Contains("music");surface.metrics=msg.Contains("metrics");surface.pointer=msg.Contains("pointer");surface.autoPause=!msg.Contains("always");}
                 if(msg=="video-fallback")Post(msg);
-                if(msg=="loaded"){surface.loading=false;CheckForeground();Status();Sync(surface);}
+                if(msg=="loaded"){surface.loading=false;CheckForeground();Sync(surface);ScreenApplied(surface);Status();}
                 if(msg.StartsWith("fail")){Remove(surfaces.First(pair=>pair.Value==surface).Key);Fail(msg);}
             }
         };
@@ -338,6 +347,7 @@ partial class Aura : Form {
         }}
     void Toggle(){bool pause=surfaces.Values.Any(a=>!a.paused);foreach(var a in surfaces.Values){a.paused=pause;Sync(a);}Status();}
     void Remove(int id){
+        if(batchTarget==id){batchTarget=-1;Post("screen-result "+id+" failed");}
         Surface a;if(surfaces.TryGetValue(id,out a)){surfaces.Remove(id);if(a.dock!=null)a.dock.Dispose();a.desk.Dispose();}
         if(tray!=null)tray.Visible=quietStart||surfaces.Count>0;
         Status();
@@ -427,8 +437,16 @@ partial class Aura : Form {
             }
         }
     }
-    async System.Threading.Tasks.Task Apply(){
-        int id=selected;
+    int batchTarget=-1;
+    void ScreenApplied(Surface surface){
+        Surface target;
+        if(batchTarget<0||!surfaces.TryGetValue(batchTarget,out target)||target!=surface)return;
+        Post("screen-result "+batchTarget+" ok");
+        batchTarget=-1;
+    }
+    async System.Threading.Tasks.Task Apply(int target=-1){
+        int id=target<0?selected:target;
+        if(target>=0)batchTarget=id;
         Surface a;
         if(surfaces.TryGetValue(id,out a)){
             if(a.loading)return;

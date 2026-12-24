@@ -2,6 +2,10 @@
 
 A Three.js wallpaper studio for Windows and KDE Plasma 6. Customize the built-in animated fox and Pip avatar, bring your own media, or animate a model on a timeline.
 
+## Apply to all screens on Windows (0.4.3)
+
+Choose **All screens** in the display picker and click **Apply to all**, or use **Apply to all screens** on Home while a wallpaper is running. Aura copies the current scene and its settings to each connected display and stops playlist rotation on those displays. You can still change or pause each display independently.
+
 ## Video playback on Windows (0.4.2)
 
 In Settings, Aura shares a decoder for the same muted library video at matching playback speeds. The larger display supplies the frames. Turn sharing off for independent playback. Fit video resolution is on by default. The optional 30 FPS setting reduces the encoded frame rate at normal playback speed.
@@ -51,11 +55,11 @@ The [user guide](README.txt) covers controls, privacy, supported formats, limita
 ## Release packaging
 
 Build the intended commit with `build.cmd`. From the repository root run
-`git archive --format=zip --prefix=Aura/ --add-file=Aura.exe -o ../Aura-0.4.2-Windows.zip HEAD`.
+`git archive --format=zip --prefix=Aura/ --add-file=Aura.exe -o ../Aura-0.4.3-Windows.zip HEAD`.
 Test the extracted copy with `Aura.exe --test --gaming-test` and
 `Aura.exe --check --startup`. For a future release, bump the version in
-Updates.cs, ui/app.js and the guides. Use a stable tag such as `v0.4.2`
-and attach `Aura-0.4.2-Windows.zip` to its GitHub Release. The updater
+Updates.cs, ui/app.js and the guides. Use a stable tag such as `v0.4.3`
+and attach `Aura-0.4.3-Windows.zip` to its GitHub Release. The updater
 requires the asset digest and ignores source-only tags, drafts and previews.
 
 ## Source

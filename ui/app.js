@@ -31,7 +31,7 @@ const pending=()=>JSON.parse(localStorage['pending'+monitor]||localStorage['live
 const liveLabel=()=> 'Display '+(monitor+1)
 const extraPaths={Physics:'M4 3H20L22 20Q16 15 12 19T2 20ZM9 4L7 16M15 4L17 15',Layers:'M2 8L12 3 22 8 12 13ZM2 12L12 17 22 12M2 16L12 21 22 16',Timeline:'M4 4V20M12 4V20M20 4V20M1 8H7M9 15H15M17 10H23',Widgets:'M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 14H21V21H14Z',Camera:'M2 7H7L9 4H15L17 7H22V20H2ZM16 13A4 4 0 1 1 8 13A4 4 0 1 1 16 13',Audio:'M3 10V14M8 5V19M13 2V22M18 7V17M22 10V14',Settings:'M4 7H20M4 17H20M8 4V10M16 14V20',Themes:'M12 3L22 9 12 15 2 9ZM2 14L12 20 22 14',Discover:'M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M16 8L14 14 8 16 10 10Z'}
 const options=(items,value)=>items.map(v=>'<option '+(v===value?'selected':'')+'>'+esc(v)+'</option>').join('')
-const monitorMenu=()=>'<select id="monitor" aria-label="Target monitor">'+displays.map((d,i)=>'<option value="'+i+'" '+(i===monitor?'selected':'')+'>Display '+(i+1)+' · '+esc(d)+'</option>').join('')+'</select>'
+const monitorMenu=(allowAll=false)=>'<select id="monitor" aria-label="Target monitor">'+displays.map((d,i)=>'<option value="'+i+'" '+(i===monitor&&!(allowAll&&allScreens)?'selected':'')+'>Display '+(i+1)+' · '+esc(d)+'</option>').join('')+(allowAll?'<option value="all" '+(allScreens?'selected':'')+'>All screens</option>':'')+'</select>'
 let apps="notepad · calc"
 function features(){
  const launcher=state.widgets.find(w=>w.type==='Launcher')
@@ -99,7 +99,7 @@ function gameSettings(){
  '<p>Separate executable names with commas. Add a hyphen before a name to ignore it. Changes save when you leave the field.</p>'+
  '<label><input id="gaming" type="checkbox" '+(gaming?'checked':'')+'> Keep paused manually</label><p>Stays paused after games close. Also available from the tray.</p>'
 }
-let automatic=false,updateText='Version 0.4.2'
+let automatic=false,updateText='Version 0.4.3'
 const enabled=(id,initial)=>localStorage[id]===undefined?initial:localStorage[id]==='on'
 const setting=(id,name,initial=true)=>'<label><input type="checkbox" id="'+id+'" '+(enabled(id,initial)?'checked':'')+'> '+name+'</label>'
 function sendPerformance(){
@@ -115,7 +115,7 @@ function performancePanel(){
  setting('hideDock','Hide dock until pointer approaches',false)+'<hr>'
 }
 function updatePanel(){
- return '<hr><h2>Updates · 0.4.2</h2><label><input type="checkbox" id="automatic" '+(automatic?'checked':'')+'> Install stable updates automatically</label>'+
+ return '<hr><h2>Updates · 0.4.3</h2><label><input type="checkbox" id="automatic" '+(automatic?'checked':'')+'> Install stable updates automatically</label>'+
  '<p>Check GitHub daily. Verified updates take effect on the next launch.</p><p id="updateText">'+esc(updateText)+'</p>'+
  row(btn('checkRelease','Check now'),btn('accessRelease','GitHub access'))+btn('resetRelease','Use original version on next launch','','flat')
 }
@@ -295,6 +295,45 @@ function content(){
  default:return library()
  }
 }
+let allScreens=false,batch=null
+function applyEverywhere(){
+ if(!ready)return toast('Load a valid scene first.')
+ if(batch||status==='loading'||bootSelect||queue.length)return toast('Please wait for the current wallpaper.')
+ batch={scene:JSON.stringify(state),index:0,count:displays.length,failed:[]}
+ allScreens=false
+ draw()
+ applyNextScreen()
+}
+function applyNextScreen(){
+ const {index,count,scene}=batch
+ if(index===count){
+ const failed=batch.failed
+ batch=null
+ toast(failed.length?'Could not apply to display '+failed.join(', '):'Wallpaper applied to all '+count+' screens')
+ draw()
+ return
+ }
+ try{localStorage['pending'+index]=scene}
+ catch{finishScreen(index,false);return}
+ toast('Applying wallpaper to display '+(index+1)+' of '+count+'…')
+ send('apply-screen '+index)
+}
+function finishScreen(i,ok){
+ if(!batch||batch.index!==i)return
+ try{
+ if(ok){
+ localStorage['live'+i]=batch.scene
+ localStorage['stopped'+i]='no'
+ localStorage['rotate'+i]='no'
+ if(!i)localStorage.applied=batch.scene
+ if(i===monitor){applied=JSON.parse(batch.scene);status='active';playing=true}
+ }
+ }catch{ok=false}
+ delete localStorage['pending'+i]
+ if(!ok)batch.failed.push(i+1)
+ batch.index++
+ applyNextScreen()
+}
 async function applyScene(a){
  if(status==='loading')return toast('Applying…')
  status='loading';localStorage['pending'+monitor]=JSON.stringify(a);send('apply')
@@ -339,7 +378,7 @@ const check=(k,label)=>'<label><input type="checkbox" data-key="'+k+'" '+(state[
 const speed=()=>slider('speed','Speed',.25,3,.05,'×')
 const modelButton=()=>btn('model','Import model','Plus','wide')
 const media=()=>btn('media','Import image / video','Plus','wide')
-const apply=()=>row(displays.length>1?monitorMenu():'',btn('apply','Apply wallpaper','Display','primary'))
+const apply=()=>row(displays.length>1?monitorMenu(true):'',btn('apply',allScreens?'Apply to all':'Apply wallpaper','Display','primary'))
 let list=[],fav=JSON.parse(localStorage.fav||'[]')
 let displaySleeping=false,smartSleeping=false
 function playbackLabel(){
@@ -361,7 +400,7 @@ function controls(){
  return live?row(btn('toggle',status==='paused'?'Resume':'Pause',status==='paused'?'Animation':'Pause'),plasma?'':btn('stop','Stop','Stop')):''
 }
 function home(){
- return '<div class="hero mount"><article><h1>'+esc(state.name)+'</h1><p id="playbackLabel">'+playbackLabel()+'</p>'+row(btn('edit','Customize','Studio',status==='off'?'':'primary'),status==='off'?apply():controls())+'</article></div>'+
+ return '<div class="hero mount"><article><h1>'+esc(state.name)+'</h1><p id="playbackLabel">'+playbackLabel()+'</p>'+row(btn('edit','Customize','Studio',status==='off'?'':'primary'),status==='off'?apply():row(controls(),displays.length>1?btn('applyAll','Apply to all screens','Display'):''))+'</article></div>'+
  row('<h2>'+(saved.length?'Your library':'Featured wallpapers')+'</h2>',fill,btn('Library','See all  ›','','flat'))+
  tiles(list.slice(0,4),'item')+
  '<h2>Desktop overview</h2>'+row('<div class="widget">'+icon('Clock')+'<div id="clock"></div></div>','<div class="widget">'+icon('Display')+'<div><h3>'+liveLabel()+'</h3><p>'+esc(displays[monitor])+'</p></div></div>','<button class="widget" data-act="Studio">'+icon('Model')+'<div><h3>Aura Studio</h3><p>Create a 3D scene</p></div></button>')
@@ -429,6 +468,7 @@ async function openScene(a){
  catch(e){if(v===version)error(e)}
 }
 function navigate(to,a){
+ allScreens=false
  page=to==='Favorites'?'Library':to;favorites=to==='Favorites';search=''
  if(to==='Home'&&status==='paused')playing=false;panel=a.model?'Animation':'Background'
  return openScene(a).then(()=>{if(page==='Home'&&status==='paused'){playing=false;E.pause(true)}})
@@ -510,6 +550,7 @@ document.ondrop=async e=>{
  return pick(/\.(glb|gltf|vrm|obj|fbx)$/i.test(f.name),f)
 }
 async function act(k){
+ if(batch&&['apply','applyAll','rotate','noRotate','stop','toggle'].includes(k))return toast('Applying wallpaper…')
  if(k==='submitLocal')return submitLocal()
  if(/^(review|approve|archive):/.test(k))return localAction(k)
  if(k==='submit'||k==='browse'||k.startsWith('download:'))return workshopTask(k)
@@ -605,7 +646,8 @@ async function act(k){
  case 'full':document.body.append(stage);document.body.classList.add('full');if(state.video)E.pause(!playing);return toast('Click or press Esc to return')
  case 'fav':{let id=key(state);fav=fav.includes(id)?fav.filter(a=>a!==id):[...fav,id];localStorage.fav=JSON.stringify(fav);return draw()}
  case 'delete':if(confirm('Remove this saved scene from your library?')){saved=saved.filter(a=>a.id!==state.id);localStorage.saved=JSON.stringify(saved);return act('Library')}break
- case 'apply':if(!ready)return toast('Load a valid scene first.');localStorage['rotate'+monitor]='no';return applyScene(state)
+ case 'applyAll':return applyEverywhere()
+ case 'apply':if(allScreens)return applyEverywhere();if(!ready)return toast('Load a valid scene first.');localStorage['rotate'+monitor]='no';return applyScene(state)
  case 'stop':localStorage['stopped'+monitor]='yes';send(k);break
  case 'toggle':send(k);break
  }
@@ -619,7 +661,11 @@ main.onchange=e=>{
 }
 main.oninput=e=>{
  const a=e.target,k=a.dataset.key
- if(a.id==='monitor'){if(status==='loading'){a.value=monitor;return toast('Please wait for the current wallpaper.')}monitor=+a.value;send('select '+monitor);applied=savedFor();if(page==='Home')return navigate('Home',applied||originals[0]);return draw()}
+ if(a.id==='monitor'){
+ if(batch||status==='loading'){a.value=allScreens?'all':monitor;return toast('Please wait for the current wallpaper.')}
+ allScreens=a.value==='all'
+ if(allScreens)return draw()
+ monitor=+a.value;send('select '+monitor);applied=savedFor();if(page==='Home')return navigate('Home',applied||originals[0]);return draw()}
  if(a.id==='appearance'){localStorage.theme=a.value;return theme()}
  if(a.id==='match'){localStorage.match=a.checked?'yes':'no';return theme()}
  if(a.id==='accent'){localStorage.accent=a.value;return theme()}
@@ -745,7 +791,11 @@ bridge.addEventListener('message',e=>{
  else if(m.startsWith('pointer')){let [,x,y,w,h]=m.split(' ');E.pointer(x/w,y/h)}
  else if(m==='pause'||m==='play')suspendScene(m==='pause')
  }else{
- if(!m.startsWith('status '))return
+ if(m.startsWith('screen-result ')){
+ const [,id,result]=m.split(' ')
+ return finishScreen(+id,result==='ok')
+ }
+ if(batch||!m.startsWith('status '))return
  const [,idx,mode]=m.split(' ')
  if(+idx!==monitor)return
  m=mode
@@ -855,7 +905,23 @@ async function regressions(wait){
  const {testMovie}=await import('./test-video.mjs')
  await act('new')
  await pick(false,testMovie())
- if(window.auraBenchmark)window.testVideoScene=JSON.stringify({...state,volume:0,fx:'None'})
+ if(window.auraBenchmark){
+ window.testVideoScene=JSON.stringify({...state,volume:0,fx:'None'})
+ window.testAllScreens=async()=>{
+ displays=displays.slice(0,2)
+ await navigate('Studio',JSON.parse(window.testVideoScene))
+ localStorage.rotate1='yes';localStorage.stopped1='yes'
+ const picker=$('#monitor')
+ picker.value='all';picker.dispatchEvent(new Event('input',{bubbles:true}))
+ if(!allScreens||$('#monitor').value!=='all')throw Error('All screens picker')
+ const snapshot=JSON.stringify(state)
+ $('[data-act="apply"]').click()
+ if(!batch)throw Error('Batch not started')
+ for(let i=0;i<100&&batch;i++)await wait(100)
+ window.allScreensPassed=!batch&&!allScreens&&monitor===0&&[0,1].every(i=>
+ localStorage['live'+i]===snapshot&&!localStorage['pending'+i]&&localStorage['rotate'+i]==='no'&&localStorage['stopped'+i]==='no')
+ }
+ }
  const movie=$('video')
  await wait(250)
  check(ready&&movie.videoWidth===96&&movie.currentTime>0&&!movie.paused,'video import and autoplay')

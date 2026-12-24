@@ -33,11 +33,21 @@ partial class Aura {
 
     async Task TestVideoPlayback(){
         testingVideo=true;
-        await view.CoreWebView2.ExecuteScriptAsync("localStorage.pending0=localStorage.pending1=window.testVideoScene");
-        foreach(var s in surfaces.Values){
-            s.loading=true;
+        foreach(var s in surfaces.Values)
             await s.live.CoreWebView2.ExecuteScriptAsync("import('./video.js').then(m=>window.videoProbe=m.videoInfo)");
-            s.live.CoreWebView2.PostWebMessageAsString("reload");
+        if(surfaces.Count==2){
+            await view.CoreWebView2.ExecuteScriptAsync("window.testAllScreens().catch(e=>window.allScreensPassed=e.message)");
+            string result="null";
+            for(int i=0;i<120&&result=="null";i++){
+                await Task.Delay(100);
+                result=await view.CoreWebView2.ExecuteScriptAsync("window.allScreensPassed");
+            }
+            Require(result=="true","Apply all screens failed "+result);
+            File.AppendAllText(Path.Combine(testPath,"pass.txt")," apply-all-screens");
+        }else{
+            await view.CoreWebView2.ExecuteScriptAsync("localStorage.pending0=window.testVideoScene");
+            surfaces[0].loading=true;
+            surfaces[0].live.CoreWebView2.PostWebMessageAsString("reload");
         }
         await CheckVideoPlayback(false);
         SetDetectedGame("Video test");

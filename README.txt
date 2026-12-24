@@ -1,4 +1,4 @@
-﻿AURA   /   0.4.2   •   Windows x64 preview
+﻿AURA   /   0.4.3   •   Windows x64 preview
 
 Run Aura.exe from the extracted Aura folder. Keep the DLLs and ui folder with it.
 Requires .NET Framework 4.8, Edge WebView2 Runtime and WebGL 2 for 3D.

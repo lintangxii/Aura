@@ -13,7 +13,7 @@ using System.Windows.Forms;
 using System.Web.Script.Serialization;
 
 partial class Aura {
-    static readonly Version Release=new Version("0.4.2");
+    static readonly Version Release=new Version("0.4.3");
     static string UpdateHome {get{if(test||check)return Path.Combine(testPath,"updates");return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AuraWall","Updates");}}
     static string UpdateFile(string name){return Path.Combine(UpdateHome,name);}
     const string api="https://api.github.com/repos/lintangxii/Aura/releases/";
