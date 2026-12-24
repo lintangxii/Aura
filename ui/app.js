@@ -1,7 +1,9 @@
 import * as E from './engine.js'
 import {validatePackage} from './package.mjs'
 const $=q=>document.querySelector(q), all=q=>[...document.querySelectorAll(q)]
-const main=$('main'),stage=$('#stage'),bridge=chrome.webview,send=m=>bridge.postMessage(m)
+import {plasmaBridge} from './plasma.js'
+const plasma=!window.chrome?.webview
+const main=$('main'),stage=$('#stage'),bridge=window.chrome?.webview??plasmaBridge(location.search==='?wall'),send=m=>bridge.postMessage(m)
 const wall=location.search==='?wall',test=location.search==='?test'
 import {fields,sample,statsMessage,stats} from './motion.js'
 let gaming=false,blocked=false,hiddenPage=false,remaining=0,deadline=0
@@ -98,8 +100,10 @@ function gameSettings(){
  '<label><input id="gaming" type="checkbox" '+(gaming?'checked':'')+'> Keep paused manually</label><p>Stays paused after games close. Also available from the tray.</p>'
 }
 function settings(){
- return '<div class="prefs"><div class="panel"><h2>Gaming</h2>'+gameSettings()+'<label>When an app goes fullscreen<select id="scope">'+options(['Pause all displays','Pause covered display'],localStorage.scope||'Pause all displays')+'</select></label><p>Uses each scene’s fullscreen pause setting.</p><hr><h2>Desktop</h2><label>Target display'+monitorMenu()+'</label><br>'+controls()+
- '<label><input type="checkbox" id="boot" '+(boot?'checked':'')+'> Launch Aura at sign-in</label><p>Restores saved display assignments.</p><hr><h2>Appearance</h2><label>Interface<select id="appearance">'+options(['Midnight','OLED','Light'],localStorage.theme||'Midnight')+'</select></label><label>Accent <input type="color" id="accent" value="'+(localStorage.accent||'#c79aff')+'"></label><label><input type="checkbox" id="match" '+(localStorage.match==='yes'?'checked':'')+'> Match scene accent</label>'+spotifyControls()+'</div>'+
+ const desktop=plasma?'<h2>KDE Plasma</h2><p>Change the wallpaper type in Desktop and Wallpaper settings to stop Aura. Windows gaming, system audio, launcher and media integrations are unavailable.</p>'+controls():
+ '<h2>Gaming</h2>'+gameSettings()+'<label>When an app goes fullscreen<select id="scope">'+options(['Pause all displays','Pause covered display'],localStorage.scope||'Pause all displays')+'</select></label><p>Uses each scene’s fullscreen pause setting.</p><hr><h2>Desktop</h2><label>Target display'+monitorMenu()+'</label><br>'+controls()+
+ '<label><input type="checkbox" id="boot" '+(boot?'checked':'')+'> Launch Aura at sign-in</label><p>Restores saved display assignments.</p>'
+ return '<div class="prefs"><div class="panel">'+desktop+'<hr><h2>Appearance</h2><label>Interface<select id="appearance">'+options(['Midnight','OLED','Light'],localStorage.theme||'Midnight')+'</select></label><label>Accent <input type="color" id="accent" value="'+(localStorage.accent||'#c79aff')+'"></label><label><input type="checkbox" id="match" '+(localStorage.match==='yes'?'checked':'')+'> Match scene accent</label>'+(plasma?'':spotifyControls())+'</div>'+
  '<div class="panel"><h2>Playlist</h2><p>Pick wallpapers in playback order. Starts on '+liveLabel()+'.</p><label>Minutes per wallpaper<input type="number" id="minutes" min="1" max="1440" value="'+(localStorage['minutes'+monitor]||15)+'"></label><br>'+row(btn('rotate','Start rotation','Animation','primary'),btn('noRotate','Stop'))+'<hr>'+[...saved,...originals].map((a,i)=>'<label><input type="checkbox" data-playlist="'+i+'" '+(playlist().includes(key(a))?'checked':'')+'> '+esc(a.name)+'</label>').join('')+'</div></div>'
 }
 function playlist(){
@@ -260,7 +264,7 @@ function filterList(){
  return out
 }
 function showMenu(pageName){
- return '<div class="nav">'+logo+['Home','Library','Discover','Widgets','Studio','Themes','Favorites','Settings'].map(k=>btn(k,k==='Studio'?'Create':k,k,(k===(favorites?'Favorites':pageName))?'on':'')).join('')+fill+(status!=='off'?btn('stop','Stop live','Stop'):'')+'</div>'
+ return '<div class="nav">'+logo+['Home','Library','Discover','Widgets','Studio','Themes','Favorites','Settings'].map(k=>btn(k,k==='Studio'?'Create':k,k,(k===(favorites?'Favorites':pageName))?'on':'')).join('')+fill+(status!=='off'&&!plasma?btn('stop','Stop live','Stop'):'')+'</div>'
 }
 function content(){
  switch(page){
@@ -284,7 +288,7 @@ const catalog=['Violet Hour','City Storm','Morning Fog','Desert Drift','Moonlit 
 const pip={...preset('Pip · Night Shift',1),model:'pip',modelName:'Pip.vrm',motion:'Float',wind:15,fx:'Rain',glow:5,tint:'#a9eaff'}
 let originals=[...names.map(preset),fox,pip]
 if(test) localStorage.clear()
-let saved=JSON.parse(localStorage.saved||'[]'),applied=JSON.parse(localStorage.applied||'null')
+let saved=JSON.parse(localStorage.saved||'[]'),applied=plasma?savedFor():JSON.parse(localStorage.applied||'null')
 let state=applied||originals[0],page='Home',panel='Animation',status='off',playing=true,ready=false,version=0,toastTimer,search='',favorites=false
 const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 function toast(text){let a=$('aside');a.hidden=false;a.textContent=text;clearTimeout(toastTimer);toastTimer=setTimeout(()=>a.hidden=true,3800)}
@@ -333,7 +337,7 @@ function refreshPlaybackLabel(){
 const key=a=>a.id||a.name
 function controls(){
  const live=status!=='off'
- return live?row(btn('toggle',status==='paused'?'Resume':'Pause',status==='paused'?'Animation':'Pause'),btn('stop','Stop','Stop')):''
+ return live?row(btn('toggle',status==='paused'?'Resume':'Pause',status==='paused'?'Animation':'Pause'),plasma?'':btn('stop','Stop','Stop')):''
 }
 function home(){
  return '<div class="hero mount"><article><h1>'+esc(state.name)+'</h1><p id="playbackLabel">'+playbackLabel()+'</p>'+row(btn('edit','Customize','Studio',status==='off'?'':'primary'),status==='off'?apply():controls())+'</article></div>'+
@@ -655,6 +659,7 @@ stage.onpointermove=e=>{
 stage.onwheel=e=>{if(page==='Studio'&&state.model&&!wall){state.scale=Math.max(5,Math.min(300,state.scale-Math.sign(e.deltaY)*5));if(panel==='Model')$('#props').innerHTML=props()}}
 bridge.addEventListener('message',e=>{
  let m=e.data
+ if(m.startsWith('plasmaError '))return toast(m.slice(12))
  if(m==='suspend'||m==='wake'){suspendScene(m==='suspend');return}
  if(m.startsWith('detected ')){
  detectedGame=m.slice(9)
@@ -701,9 +706,9 @@ bridge.addEventListener('message',e=>{
  if(m==='loading')return
  if(bootSelect){bootSelect=false;return applyScene(savedFor())}
  if(m==='off'&&status==='loading')delete localStorage['pending'+monitor]
- if(m==='active'&&localStorage['pending'+monitor]){localStorage['stopped'+monitor]='no'
+ if((m==='active'||(plasma&&m==='paused'))&&localStorage['pending'+monitor]){localStorage['stopped'+monitor]='no'
  applied=pending();localStorage['live'+monitor]=JSON.stringify(applied);if(!monitor)localStorage.applied=JSON.stringify(applied);delete localStorage['pending'+monitor]
- toast('Wallpaper applied · Minimize Aura to keep it running')
+ toast(plasma?'Wallpaper applied':'Wallpaper applied · Minimize Aura to keep it running')
  if(page==='Home')openScene(applied)
  if(queue.length){monitor=queue.shift();bootSelect=true;send('select '+monitor)}
  }
@@ -711,7 +716,7 @@ bridge.addEventListener('message',e=>{
  draw()
  }
 })
-if(wall){document.body.className='wall';await openScene(pending())}
+if(wall){document.body.className='wall';await openScene(plasma?savedFor()||originals[0]:pending())}
 else{
  send(localStorage.scope==='Pause covered display'?'scope covered':'scope all')
  configureGames()
