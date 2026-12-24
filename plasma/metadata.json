@@ -1,0 +1,10 @@
+{
+    "KPackageStructure": "Plasma/Wallpaper",
+    "KPlugin": {
+        "Id": "local.aura.wallpaper",
+        "Name": "Aura",
+        "Description": "Animated wallpapers with Aura Studio",
+        "Icon": "preferences-desktop-wallpaper",
+        "Version": "0.3.0"
+    }
+}
