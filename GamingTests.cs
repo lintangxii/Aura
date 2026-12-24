@@ -10,6 +10,49 @@ using System.Windows.Forms;
 partial class Aura {
     bool benchmark;
     Rectangle? simulatedGame;
+    List<Rectangle> simulatedWindows;
+    static byte[] UpdateFixture(string extra){
+        using(var stream=new MemoryStream()){
+            using(var zip=new System.IO.Compression.ZipArchive(stream,System.IO.Compression.ZipArchiveMode.Create,true)){
+                foreach(string file in new[]{"Aura.exe","ui/index.html","ui/app.js","WebView2Loader.dll","Microsoft.Web.WebView2.Core.dll","Microsoft.Web.WebView2.WinForms.dll",extra})
+                    using(var target=zip.CreateEntry("Aura/"+file).Open()){
+                        if(!file.StartsWith(".."))using(var source=File.OpenRead(Path.Combine(root,file)))source.CopyTo(target);
+                    }
+            }
+            return stream.ToArray();
+        }
+    }
+    async Task TestUpdates(){
+        Version version;
+        var release=new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<ReleaseInfo>(
+            "{\"tag_name\":\"v9.0.0\",\"assets\":[{\"id\":3,\"name\":\"Aura-9.0.0-Windows.zip\",\"size\":123,\"digest\":\"sha256:"+new string('0',64)+"\"}]}");
+        Require(SelectAsset(release,out version)!=null,"Matching GitHub release");
+        release.draft=true;Require(SelectAsset(release,out version)==null,"Draft release");
+        release.draft=false;release.prerelease=true;Require(SelectAsset(release,out version)==null,"Preview release");
+        release.prerelease=false;release.tag_name="0.1.0";Require(SelectAsset(release,out version)==null,"Old release");
+        var good=UpdateFixture("readme.txt");
+        var path=Path.Combine(UpdateHome,Guid.NewGuid().ToString("N"));
+        Require(File.Exists(Path.Combine(ExtractRelease(good,Digest(good),path),"Aura.exe")),"Valid archive");
+        bool rejected=false;
+        try{ExtractRelease(good,"wrong",path+"2");}catch(InvalidDataException){rejected=true;}
+        Require(rejected&&!Directory.Exists(path+"2"),"Checksum rejection");
+        var bad=UpdateFixture("../../outside");
+        rejected=false;
+        try{ExtractRelease(bad,Digest(bad),path+"3");}catch(InvalidDataException){rejected=true;}
+        Require(rejected,"Unsafe archive path");
+        SavePrivate("test-access","fixture");
+        Require(ReadPrivate("test-access")=="fixture","Local account encryption");
+        UpdateCommand("update reset");
+        File.WriteAllText(UpdateFile("auto"),"on");
+        release.tag_name="v9.0.0";
+        release.assets[0].digest=Digest(good);
+        release.assets[0].size=good.Length;
+        var metadata=System.Text.Encoding.UTF8.GetBytes(new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(release));
+        await RunUpdate(true,(endpoint,token,binary)=>Task.FromResult(binary?good:metadata));
+        Require(LaunchNewer(false),"Staged version did not launch: "+updateStatus);
+        UpdateCommand("update reset");
+        Require(!Automatic&&!LaunchNewer(false),"Rollback retained active update");
+    }
     static void Require(bool ok,string reason){
         if(!ok)throw new InvalidOperationException(reason);
     }
@@ -63,6 +106,14 @@ partial class Aura {
         File.WriteAllLines(config,new[]{Application.ExecutablePath,Application.ExecutablePath,"gone.exe"});
         var targets=DockBar.ResolveTargets(config);
         Require(targets.Length==1&&targets[0]==Application.ExecutablePath,"Dock deduplication failed");
+        var grouped=new[]{new DockBar.Entry{File=Application.ExecutablePath,Folder="Tools",Divider=true},
+            new DockBar.Entry{File=Path.Combine(Environment.SystemDirectory,"notepad.exe"),Folder="Tools"}};
+        File.WriteAllText(config,new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(grouped));
+        var entries=DockBar.Items(config);
+        Require(entries.Length==2&&entries[0].Divider&&entries[1].Folder=="Tools","Dock metadata");
+        using(var group=new DockBar(Screen.PrimaryScreen.Bounds,50,50,entries,null)){
+            Require(group.Controls.Count==1&&group.Near(group.Location)&&!group.Near(new Point(-12000,-12000)),"Folder layout and auto-hide");
+        }
         int clicks=0;
         using(var dock=new DockBar(Screen.PrimaryScreen.Bounds,0,100,targets,child=>{
             Require(child.WaitForExit(5000)&&child.ExitCode==23,"Dock process failed");
@@ -71,11 +122,13 @@ partial class Aura {
             Require(Screen.PrimaryScreen.WorkingArea.Contains(dock.Bounds),"Dock edge clamp");
             dock.Location=new Point(-12000,-12000);
             dock.Show();
+            Require(dock.Running(Application.ExecutablePath),"Running marker missing");
             ((Button)dock.Controls[0]).PerformClick();
             Require(clicks==1,"Expected exactly one dock click");
         }
     }
     async Task Benchmark(){
+        await TestUpdates();
         var games=new GameDetector("Custom Racer.exe, -dota2.exe, -Ignored-Win64-Shipping");
         Require(games.Matches("CUSTOM RACER",null)&&games.Matches("CS2",null)&&games.Matches("supertuxkart",null),"Game detection names");
         Require(!games.Matches("Dota2",null)&&!games.Matches("Ignored-Win64-Shipping",null),"Game exclusion");
@@ -90,10 +143,23 @@ partial class Aura {
         }
         File.WriteAllText(Path.Combine(testPath,"performance.txt"),"");
         foreach(var a in surfaces.Values){a.loading=false;a.sleeping=false;Sync(a);}
+        var work=Screen.PrimaryScreen.WorkingArea;
+        int middle=work.Left+work.Width/2;
+        simulatedWindows=new List<Rectangle>{Rectangle.FromLTRB(work.Left,work.Top,middle,work.Bottom),Rectangle.FromLTRB(middle+1,work.Top,work.Right,work.Bottom)};
+        CheckForeground();Require(!surfaces[0].idle,"Visible one-pixel gap");
+        simulatedWindows.Add(Rectangle.FromLTRB(middle,work.Top,middle+1,work.Bottom));
+        CheckForeground();Require(surfaces[0].idle&&surfaces[0].sleeping&&surfaces.Where(p=>p.Key!=0).All(p=>p.Value.Awake),"Tiled windows per display");
+        PerformanceSettings("performance memory");
+        Require(surfaces[0].Awake,"Idle opt-out");
+        simulatedWindows=null;PerformanceSettings("performance idle memory");
         simulatedGame=Screen.PrimaryScreen.Bounds;
         CheckForeground();
         Require(surfaces.Values.All(a=>a.sleeping)&&previewSleeping,"Fullscreen did not stop all displays");
         Require(await Measure("fullscreen")==0,"Frames submitted during gaming");
+        foreach(var a in surfaces.Values){
+            Require(a.live.CoreWebView2.MemoryUsageTargetLevel.ToString()=="Low","Memory budget");
+            Require(await a.live.CoreWebView2.ExecuteScriptAsync("window.auraTrimmed")== "0","GPU geometry not released");
+        }
         allDisplays=false;CheckForeground();
         Require(surfaces[0].sleeping&&surfaces.Where(p=>p.Key!=0).All(p=>!p.Value.sleeping),"Covered-display scope");
         surfaces[0].autoPause=false;CheckForeground();
@@ -120,6 +186,7 @@ partial class Aura {
         Require(!surfaces[0].sleeping&&surfaces[0].paused,"Lost manual pause");
         surfaces[0].paused=false;Sync(surfaces[0]);
         Require(await Measure("resumed")>0,"Rendering failed to resume");
-        File.AppendAllText(Path.Combine(testPath,"pass.txt")," gaming auto-detection");
+        Require(surfaces.Values.All(a=>a.live.CoreWebView2.MemoryUsageTargetLevel.ToString()=="Normal"),"Memory budget not restored");
+        File.AppendAllText(Path.Combine(testPath,"pass.txt")," gaming auto-detection smart-idle trim update-validation staged-launch rollback");
     }
 }

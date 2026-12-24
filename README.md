@@ -2,7 +2,12 @@
 
 A Windows desktop wallpaper studio built with C#, WebView2 and Three.js. Customize the built-in animated fox and Pip avatar, bring your own media, or animate a model on a timeline.
 
-## 0.3
+## 0.4
+
+- Per-display smart idle and lower memory use during pauses
+- A 12-app dock with folders, custom icons, running indicators and optional auto-hide
+- Quiet sign-in startup from Settings → Desktop
+- Opt-in GitHub Releases updates with checksum verification and rollback
 
 - Offline U²-Net image cutouts with ONNX Runtime Web
 - Simulated cape and hair attachments with wind, gravity and body collisions
@@ -17,6 +22,16 @@ A Windows desktop wallpaper studio built with C#, WebView2 and Three.js. Customi
 On Windows 11 x64 with the .NET Framework 4.8 compiler and Edge WebView2 Runtime, run `build.cmd` from a writable checkout. Open `Aura.exe` alongside its DLLs and `ui` folder. Start in **Library → Pip · Night Shift → Customize**.
 
 The [user guide](README.txt) covers controls, privacy, supported formats, limitations and credits. Run `Aura.exe --test` for an isolated rendering and desktop attachment check. The test uses a separate temporary profile.
+
+## Release packaging
+
+Build the intended commit with `build.cmd`. From the repository root run
+`git archive --format=zip --prefix=Aura/ --add-file=Aura.exe -o ../Aura-0.4.0-Windows.zip HEAD`.
+Test the extracted copy with `Aura.exe --test --gaming-test` and
+`Aura.exe --check --startup`. For a future release, bump the version in
+Updates.cs, ui/app.js and the guides. Use a stable tag such as `v0.4.1`
+and attach `Aura-0.4.1-Windows.zip` to its GitHub Release. The updater
+requires the asset digest and ignores source-only tags, drafts and previews.
 
 ## Source
 

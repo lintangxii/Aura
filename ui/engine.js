@@ -142,6 +142,18 @@ function init(){
  contact.renderOrder=-1;scene.add(contact)
  scene.add(pivot,light,ambient,rim)
 }
+let trimTimer
+export function memoryBudget(low){
+ clearTimeout(trimTimer)
+ if(!low)return
+ // Leave the last rendered frame on screen. Three.js reuploads assets on the next draw.
+ trimTimer=setTimeout(()=>{
+ if(!suspended||!renderer)return
+ release(scene)
+ renderer.renderLists.dispose()
+ if(window.auraFrames!==undefined)window.auraTrimmed=renderer.info.memory.geometries
+ },2500)
+}
 function release(o){
  o.traverse(n=>{
  n.geometry?.dispose()

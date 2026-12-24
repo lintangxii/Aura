@@ -1,4 +1,4 @@
-﻿AURA   /   0.3.5   •   Windows x64 preview
+﻿AURA   /   0.4.0   •   Windows x64 preview
 
 Run Aura.exe from the extracted Aura folder. Keep the DLLs and ui folder with it.
 Requires .NET Framework 4.8, Edge WebView2 Runtime and WebGL 2 for 3D.
@@ -74,6 +74,18 @@ STUDIO
   No audio recording. A muted video is the default. Raising its volume
   may require a playback gesture depending on the installed runtime.
 
+PERFORMANCE AND STARTUP
+Settings → Performance defaults to smart idle and memory saving. When windows
+cover a display's working area, that wallpaper pauses. Tiled windows count.
+Transparent, layered and tool windows are skipped. Coverage is estimated
+from window bounds. After a longer pause Aura releases cached 3D resources
+and requests a lower WebView2 memory budget until playback resumes.
+The scene stays loaded, so the amount freed varies with the scene.
+
+Enable Start Aura when I sign in to Windows in Settings → Desktop to restore
+active wallpapers quietly in the tray after reboot and sign-in. Double-click
+the tray icon to open the editor. Stopped displays stay off.
+
 LIBRARY AND SETTINGS
 Search by title, filter by media or collection, adjust thumbnail sizes and
 mark favorites. Themes opens saved scenes with their widgets. Settings has
@@ -82,6 +94,18 @@ the interval and start rotation. Manually applying a scene stops rotation on
 that monitor. Optional sign-in launch uses the AuraWall value in the current
 user's Windows Run key. Disable the option before moving the executable.
 Reapply after changing your display arrangement or restarting Explorer.
+
+UPDATES
+Settings → Updates can check GitHub Releases now or automatically once a day.
+Automatic installation is opt-in. Private releases need a fine-grained
+GitHub token with read-only Contents access to lintangxii/Aura. Enter it
+only in the native GitHub access dialog. Save a blank field to remove it.
+The token is encrypted for the current Windows account.
+Aura verifies the Windows ZIP against GitHub's SHA-256 asset digest, stages
+the next version in %LOCALAPPDATA%\AuraWall\Updates and switches when you
+next launch Aura. Trust only releases from the repository owner. The build
+is unsigned. Use the original version option to roll back, or run the
+original Aura.exe --skip-update if a new version fails to open.
 
 PRIVACY AND SHARING
 Discover is a local gallery. Use Library → Export .aura and Discover →
@@ -108,7 +132,12 @@ NEW IN 0.3
   image. Restore original before saving to undo. Background → Lift subject
   makes a cutout of an imported image over Midnight Bloom. Results vary
   with contrast and subject boundaries. Output is capped at 4096 px.
-• Widgets → Launcher → Choose local apps selects up to six .exe files.
+• Widgets → Launcher → Edit launcher dock supports 12 local apps.
+  Drop .exe files or direct .lnk shortcuts without arguments in the editor.
+  Reorder with Up and Down. Give apps the same folder name to group them,
+  choose .ico or .png icons, or insert a separator before a slot. Save.
+  A mint line marks a matching process name. Hover to magnify icons.
+  Optional auto-hide reveals the dock near its saved position.
   Drag the preview to move the dock. Apply and focus the desktop to see
   native buttons. They hide when you focus another app. The dock skips
   duplicates and missing files. If no valid apps remain, it falls back
@@ -142,6 +171,7 @@ render loop and model/widget code. Run build.cmd in a writable development
 directory on Windows 11 with the .NET Framework compiler. If Windows blocks
 compilation under Documents, copy the folder to a temporary build directory.
 Aura.exe --check checks normal startup using a temporary profile.
+Aura.exe --check --startup checks quiet tray launch and display restoration.
 Aura.exe --test --gaming-test also simulates fullscreen and windowed play.
 See %TEMP%\AuraTestView\performance.txt for CPU and render frame counts
 and GPU measurements where available. This does not measure game FPS.

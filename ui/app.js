@@ -55,7 +55,7 @@ function widgetControls(){
  const range=(k,name,min,max)=>'<label>'+name+'<output>'+a[k]+'%</output><input type="range" data-widget="'+k+'" min="'+min+'" max="'+max+'" value="'+a[k]+'"></label>'
  return '<div class="kinds">'+widgetKinds.map(t=>btn('add:'+t,t,'',state.widgets.some(w=>w.type===t)?'on':'')).join('')+'</div><hr>'+(a?
  '<h3>'+a.type+'</h3><p>Drag on the preview to position.</p>'+range('size','Size',40,180)+range('opacity','Opacity',15,100)+
- (a.type==='Launcher'?'<p id="dockNames">'+esc(apps)+'</p>'+btn('dockPick','Choose local apps')+'<p>Fixed-size buttons appear when the desktop is focused.</p>':'')+
+ (a.type==='Launcher'?'<p id="dockNames">'+esc(apps)+'</p>'+btn('dockPick','Edit launcher dock')+'<p>Drop apps into the editor. Group apps by folder, change icons or add separators.</p>'+setting('hideDock','Hide until pointer approaches',false):'')+
  (a.type==='Notes'?'<textarea id="note" maxlength="180" placeholder="Write a note">'+esc(state.note)+'</textarea>':'')+
  (a.type==='Clock'?check('clock12','12-hour clock'):'')+
  (a.type==='Music'?row(btn('prev','⏮'),btn('toggleMedia','Play / pause'),btn('next','⏭')):'')+
@@ -97,9 +97,25 @@ function gameSettings(){
  '<p>Separate executable names with commas. Add a hyphen before a name to ignore it. Changes save when you leave the field.</p>'+
  '<label><input id="gaming" type="checkbox" '+(gaming?'checked':'')+'> Keep paused manually</label><p>Stays paused after games close. Also available from the tray.</p>'
 }
+let automatic=false,updateText='Version 0.4.0'
+const enabled=(id,initial)=>localStorage[id]===undefined?initial:localStorage[id]==='on'
+const setting=(id,name,initial=true)=>'<label><input type="checkbox" id="'+id+'" '+(enabled(id,initial)?'checked':'')+'> '+name+'</label>'
+function sendPerformance(){
+ send('performance '+(enabled('smartIdle',true)?' idle':'')+(enabled('saveMemory',true)?' memory':'')+(enabled('hideDock',false)?' hide':''))
+}
+function performancePanel(){
+ return '<h2>Performance</h2>'+setting('smartIdle','Smart idle')+'<p>Pause each display when windows cover its entire work area.</p>'+
+ setting('saveMemory','Save memory while paused')+'<p>Release 3D resources during longer pauses and reload them on resume.</p>'+
+ setting('hideDock','Hide dock until pointer approaches',false)+'<hr>'
+}
+function updatePanel(){
+ return '<hr><h2>Updates · 0.4.0</h2><label><input type="checkbox" id="automatic" '+(automatic?'checked':'')+'> Install stable updates automatically</label>'+
+ '<p>Check GitHub daily. Verified updates take effect on the next launch.</p><p id="updateText">'+esc(updateText)+'</p>'+
+ row(btn('checkRelease','Check now'),btn('accessRelease','GitHub access'))+btn('resetRelease','Use original version on next launch','','flat')
+}
 function settings(){
- return '<div class="prefs"><div class="panel"><h2>Gaming</h2>'+gameSettings()+'<label>When an app goes fullscreen<select id="scope">'+options(['Pause all displays','Pause covered display'],localStorage.scope||'Pause all displays')+'</select></label><p>Uses each scene’s fullscreen pause setting.</p><hr><h2>Desktop</h2><label>Target display'+monitorMenu()+'</label><br>'+controls()+
- '<label><input type="checkbox" id="boot" '+(boot?'checked':'')+'> Launch Aura at sign-in</label><p>Restores saved display assignments.</p><hr><h2>Appearance</h2><label>Interface<select id="appearance">'+options(['Midnight','OLED','Light'],localStorage.theme||'Midnight')+'</select></label><label>Accent <input type="color" id="accent" value="'+(localStorage.accent||'#c79aff')+'"></label><label><input type="checkbox" id="match" '+(localStorage.match==='yes'?'checked':'')+'> Match scene accent</label>'+spotifyControls()+'</div>'+
+ return '<div class="prefs"><div class="panel">'+performancePanel()+'<h2>Gaming</h2>'+gameSettings()+'<label>When an app goes fullscreen<select id="scope">'+options(['Pause all displays','Pause covered display'],localStorage.scope||'Pause all displays')+'</select></label><p>Uses each scene’s fullscreen pause setting.</p><hr><h2>Desktop</h2><label>Target display'+monitorMenu()+'</label><br>'+controls()+
+ '<label><input type="checkbox" id="boot" '+(boot?'checked':'')+'> Start Aura when I sign in to Windows</label><p>After a reboot, start quietly in the tray and restore active wallpapers.</p><hr><h2>Appearance</h2><label>Interface<select id="appearance">'+options(['Midnight','OLED','Light'],localStorage.theme||'Midnight')+'</select></label><label>Accent <input type="color" id="accent" value="'+(localStorage.accent||'#c79aff')+'"></label><label><input type="checkbox" id="match" '+(localStorage.match==='yes'?'checked':'')+'> Match scene accent</label>'+spotifyControls()+updatePanel()+'</div>'+
  '<div class="panel"><h2>Playlist</h2><p>Pick wallpapers in playback order. Starts on '+liveLabel()+'.</p><label>Minutes per wallpaper<input type="number" id="minutes" min="1" max="1440" value="'+(localStorage['minutes'+monitor]||15)+'"></label><br>'+row(btn('rotate','Start rotation','Animation','primary'),btn('noRotate','Stop'))+'<hr>'+[...saved,...originals].map((a,i)=>'<label><input type="checkbox" data-playlist="'+i+'" '+(playlist().includes(key(a))?'checked':'')+'> '+esc(a.name)+'</label>').join('')+'</div></div>'
 }
 function playlist(){
@@ -317,12 +333,13 @@ const modelButton=()=>btn('model','Import model','Plus','wide')
 const media=()=>btn('media','Import image / video','Plus','wide')
 const apply=()=>row(displays.length>1?monitorMenu():'',btn('apply','Apply wallpaper','Display','primary'))
 let list=[],fav=JSON.parse(localStorage.fav||'[]')
-let displaySleeping=false
+let displaySleeping=false,smartSleeping=false
 function playbackLabel(){
  if(detectedGame)return 'Gaming mode · '+detectedGame+' · Paused'
  if(gaming)return 'Paused by Gaming mode'
  if(status==='off')return 'Preview'
  if(status==='paused')return 'Paused on '+liveLabel()
+ if(smartSleeping)return liveLabel()+' paused by smart idle'
  if(displaySleeping)return liveLabel()+' paused for fullscreen app'
  return 'Playing on '+liveLabel()
 }
@@ -523,6 +540,9 @@ async function act(k){
  }
  case 'spotifyOff':return send('spotify disconnect')
  case 'dockPick':return send('dock-pick')
+ case 'checkRelease':return send('update check')
+ case 'accessRelease':return send('update access')
+ case 'resetRelease':if(confirm('Disable automatic updates and switch back to your original copy on next launch?'))send('update reset');return
  case 'addLayer':return pick(false,null,true)
  case 'removeLayer':delete state.sourceLayer;delete state.layer;return openScene(state)
  case 'dropWidget':state.widgets.splice(widgetIndex,1);widgetIndex=0;features();return draw()
@@ -587,6 +607,8 @@ main.oninput=e=>{
  if(a.id==='appearance'){localStorage.theme=a.value;return theme()}
  if(a.id==='match'){localStorage.match=a.checked?'yes':'no';return theme()}
  if(a.id==='accent'){localStorage.accent=a.value;return theme()}
+ if(['smartIdle','saveMemory','hideDock'].includes(a.id)){localStorage[a.id]=a.checked?'on':'off';sendPerformance();return}
+ if(a.id==='automatic'){automatic=a.checked;return send('update '+(automatic?'on':'off'))}
  if(a.id==='gaming')return send(a.checked?'game on':'game off')
  if(a.id==='detectGames'){
  localStorage.detectGames=a.checked?'on':'off'
@@ -655,6 +677,14 @@ stage.onpointermove=e=>{
 stage.onwheel=e=>{if(page==='Studio'&&state.model&&!wall){state.scale=Math.max(5,Math.min(300,state.scale-Math.sign(e.deltaY)*5));if(panel==='Model')$('#props').innerHTML=props()}}
 bridge.addEventListener('message',e=>{
  let m=e.data
+ if(m==='trim'||m==='retain'){E.memoryBudget(m==='trim');return}
+ if(m.startsWith('updates ')){
+ automatic=m.startsWith('updates on ')
+ updateText=m.slice(automatic?11:12)
+ if($('#automatic'))$('#automatic').checked=automatic
+ if($('#updateText'))$('#updateText').textContent=updateText
+ return
+ }
  if(m==='suspend'||m==='wake'){suspendScene(m==='suspend');return}
  if(m.startsWith('detected ')){
  detectedGame=m.slice(9)
@@ -664,7 +694,7 @@ bridge.addEventListener('message',e=>{
  }
  if(m.startsWith('sleep ')){
  const [,id,value]=m.split(' ')
- if(+id===monitor){displaySleeping=value==='yes';refreshPlaybackLabel()}
+ if(+id===monitor){displaySleeping=value==='yes';smartSleeping=value==='idle';refreshPlaybackLabel()}
  return
  }
  if(m==='game on'||m==='game off'){
@@ -678,6 +708,7 @@ bridge.addEventListener('message',e=>{
  if(m.startsWith('spotify ')){spotifyStatus=m.slice(8);if(page==='Settings')draw();toast('Spotify · '+spotifyStatus);return}
  if(m.startsWith('apps ')){apps=m.slice(5);stats.apps=apps;if($('#dockNames'))$('#dockNames').textContent=apps;return}
  if(statsMessage(m)){if($('#peak'))$('#peak').value=stats.peak;return}
+ if(m==='stop-all'){displays.forEach((_,i)=>localStorage['stopped'+i]='yes');return}
  if(m.startsWith('screens ')){
  let [,data,enabled,mode]=m.split(' ')
  displays=data.split(',');boot=enabled==='yes';draw()
@@ -713,6 +744,7 @@ bridge.addEventListener('message',e=>{
 })
 if(wall){document.body.className='wall';await openScene(pending())}
 else{
+ sendPerformance()
  send(localStorage.scope==='Pause covered display'?'scope covered':'scope all')
  configureGames()
  await navigate('Home',state);send('ready')
@@ -723,9 +755,11 @@ async function regressions(wait){
  const failures=[]
  let total=0
  const check=(pass,name)=>{total++;if(!pass)failures.push(name)}
+ check(performancePanel().includes('smartIdle')&&performancePanel().includes('saveMemory')&&updatePanel().includes('checkRelease'),'performance and update settings')
  const initialStatus=status
  status='active';displaySleeping=true;refreshPlaybackLabel()
  check($('#playbackLabel')?.textContent.includes('fullscreen'),'fullscreen pause label')
+ smartSleeping=true;check(playbackLabel().includes('smart idle'),'smart idle label');smartSleeping=false
  gaming=true;refreshPlaybackLabel()
  check($('#playbackLabel')?.textContent.includes('Gaming mode'),'gaming pause label')
  detectedGame='Custom Racer';refreshPlaybackLabel()
@@ -802,6 +836,11 @@ async function regressions(wait){
  exitFull()
  await act('Settings');await wait(130)
  check(movie.paused,'hidden video still playing')
+ check($('#boot')?.type==='checkbox'&&$('#automatic')?.type==='checkbox','startup and updates settings')
+ for(const id of ['smartIdle','saveMemory','hideDock']){
+ const option=$('#'+id),start=option.checked
+ option.click();check(enabled(id,!start)!==start,id+' toggle');option.click()
+ }
  await act('Widgets');await wait(150)
  check(!movie.paused,'restore hidden video')
  await act('Timeline');input('#seek',350)
