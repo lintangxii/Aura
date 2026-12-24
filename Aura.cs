@@ -136,6 +136,7 @@ partial class Aura : Form {
     }
     Aura(bool boot){quietStart=startup=boot&&!test;benchmark=test&&Environment.GetCommandLineArgs().Contains("--gaming-test");
         Text="Aura"; BackColor=Color.FromArgb(16,17,27);
+        Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition=FormStartPosition.CenterScreen;
         ClientSize=new Size(1440,880); MinimumSize=new Size(900,580);
         if(quietStart){ShowInTaskbar=false;WindowState=FormWindowState.Minimized;}
@@ -163,7 +164,7 @@ partial class Aura : Form {
             menu.Items.Add("Pause / resume",null,delegate{Toggle();});
             menu.Items.Add("Stop wallpaper",null,delegate{Post("stop-all");Stop();Restore();});
             menu.Items.Add("Exit Aura",null,delegate{Close();});
-            tray=new NotifyIcon{Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath),Text="Aura",ContextMenuStrip=menu};
+            tray=new NotifyIcon{Icon=Icon,Text="Aura",ContextMenuStrip=menu};
             tray.DoubleClick+=delegate{Restore();};
             Resize+=delegate{if(WindowState==FormWindowState.Minimized && surfaces.Count>0) Hide();};
         }
@@ -281,6 +282,13 @@ partial class Aura : Form {
                     Post("detected "+detectedGame);
                     if(check){
                         await System.Threading.Tasks.Task.Delay(1250);
+                        const int WM_GETICON=0x7F;
+                        IntPtr small,large;
+                        SendMessageTimeout(Handle,WM_GETICON,zero,zero,2,500,out small);
+                        SendMessageTimeout(Handle,WM_GETICON,(IntPtr)1,zero,2,500,out large);
+                        if(Icon==null||tray.Icon!=Icon||small==zero||large!=Icon.Handle){
+                            Fail("Window or tray icon missing");return;
+                        }
                         if(quietStart){
                             for(int n=0;n<60&&(!surfaces.ContainsKey(0)||surfaces[0].loading);n++)await System.Threading.Tasks.Task.Delay(200);
                             if(IsDisposed)return;
