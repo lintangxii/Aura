@@ -142,7 +142,7 @@ function gameSettings(){
  '<p>Separate executable names with commas. Add a hyphen before a name to ignore it. Changes save when you leave the field.</p>'+
  '<label><input id="gaming" type="checkbox" '+(gaming?'checked':'')+'> Keep paused manually</label><p>Stays paused after games close. Also available from the tray.</p>'
 }
-let automatic=false,updateText='Version 0.4.7',startupReport='Check sign-in registration for this Windows account.'
+let automatic=false,updateText='Version 0.4.8',startupReport='Check sign-in registration for this Windows account.'
 const enabled=(id,initial)=>localStorage[id]===undefined?initial:localStorage[id]==='on'
 const setting=(id,name,initial=true)=>'<label><input type="checkbox" id="'+id+'" '+(enabled(id,initial)?'checked':'')+'> '+name+'</label>'
 function sendPerformance(){
@@ -158,7 +158,7 @@ function performancePanel(){
  setting('hideDock','Hide dock until pointer approaches',false)+'<hr>'
 }
 function updatePanel(){
- return '<hr><h2>Updates · 0.4.7</h2><label><input type="checkbox" id="automatic" '+(automatic?'checked':'')+'> Install stable updates automatically</label>'+
+ return '<hr><h2>Updates · 0.4.8</h2><label><input type="checkbox" id="automatic" '+(automatic?'checked':'')+'> Install stable updates automatically</label>'+
  '<p>Check GitHub daily. Verified updates take effect on the next launch.</p><p id="updateText">'+esc(updateText)+'</p>'+
  row(btn('checkRelease','Check now'),btn('accessRelease','GitHub access'))+btn('resetRelease','Use original version on next launch','','flat')
 }

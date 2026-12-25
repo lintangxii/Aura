@@ -1,4 +1,4 @@
-﻿AURA   /   0.4.7   •   Windows x64 preview
+﻿AURA   /   0.4.8   •   Windows x64 preview
 
 Exit Aura. Run Setup for this account, or extract the ZIP and keep Aura.exe,
 Aura.exe.config, the DLLs and ui folder together. Remove Setup installations
@@ -115,7 +115,7 @@ only in the native GitHub access dialog. Save a blank field to remove it.
 The token is encrypted for the current Windows account.
 With automatic updates enabled, interrupted downloads retry on the next
 launch or automatic check. Use Check now to retry manually. Install the
-full 0.4.7 package to upgrade the launcher that checks staged files.
+full 0.4.8 package to upgrade the launcher that checks staged files.
 Aura verifies the Windows ZIP against GitHub's SHA-256 asset digest, stages
 the next version in %LOCALAPPDATA%\AuraWall\Updates and switches when you
 next launch Aura. Trust only releases from the repository owner. The build

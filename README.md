@@ -12,9 +12,9 @@ Windows automatically uses the [Rust renderer](native/README.md) for supported v
 
 A Three.js wallpaper studio for Windows and KDE Plasma 6. Customize the built-in animated fox and Pip avatar, bring your own media, or animate a model on a timeline.
 
-## Windows 0.4.7
+## Windows 0.4.8
 
-Download [Aura Setup](https://github.com/lintangxii/Aura/releases/download/v0.4.7/Aura-0.4.7-Setup.exe) for a per-user installation with a Start menu shortcut, or extract the [Windows ZIP](https://github.com/lintangxii/Aura/releases/download/v0.4.7/Aura-0.4.7-Windows.zip). Exit Aura before installing. Uninstall through Windows Settings → Apps → Installed apps. The uninstaller leaves your profile and library intact.
+Download [Aura Setup](https://github.com/lintangxii/Aura/releases/download/v0.4.8/Aura-0.4.8-Setup.exe) for a per-user installation with a Start menu shortcut, or extract the [Windows ZIP](https://github.com/lintangxii/Aura/releases/download/v0.4.8/Aura-0.4.8-Windows.zip). Exit Aura before installing. Uninstall through Windows Settings → Apps → Installed apps. The uninstaller leaves your profile and library intact.
 
 Settings → Desktop → Check startup shows the registered launcher. Windows can separately disable startup apps. Automatic updates are opt-in. Interrupted downloads retry at the next automatic check or launch. The launcher checks staged files before use and can download a damaged update again. To replace an older launcher, install Setup or extract the full ZIP.
 
@@ -79,7 +79,7 @@ From a clean Windows checkout with PowerShell 7 and Node installed, run
 The script packages the Git index, verifies the pinned Inno Setup compiler package or accepts
 `-Compiler <path-to-ISCC.exe>`, runs app tests, and compares installed files before uninstalling.
 Omit `-TestInstall` to skip installation. The verified build directory contains the ZIP,
-Setup and SHA256SUMS.txt. Publish these files together with a stable tag such as `v0.4.7`.
+Setup and SHA256SUMS.txt. Publish these files together with a stable tag such as `v0.4.8`.
 Only the versioned Windows ZIP is used by the updater. Verify its GitHub digest against SHA256SUMS.txt.
 
 ## Source
