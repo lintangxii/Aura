@@ -90,6 +90,14 @@ partial class Aura : Form {
     ToolStripMenuItem gameSwitch;
     string gpu="-";
     System.Diagnostics.InstanceDataCollection previous;
+    int gpuTicksToSkip;
+    bool GpuSampleDue(bool gaming){
+        // Reading every Windows GPU engine is expensive. Average three meter
+        // ticks while gaming, but keep CPU, RAM and media on the one-second tick.
+        if(gaming&&gpuTicksToSkip>0){gpuTicksToSkip--;return false;}
+        gpuTicksToSkip=gaming?2:0;
+        return true;
+    }
     static bool Is3DEngine(string name){
         return name.EndsWith("engtype_3D",StringComparison.OrdinalIgnoreCase);
     }
@@ -115,12 +123,13 @@ partial class Aura : Form {
         }
         bool stats=PreviewAwake&&previewMetrics||surfaces.Values.Any(a=>a.WidgetsAwake&&a.metrics);
         bool music=PreviewAwake&&previewMusic||surfaces.Values.Any(a=>a.WidgetsAwake&&a.music);
+        if(!stats)gpuTicksToSkip=0;
         if(!stats&&!music)return;
         long i,k,u; GetSystemTimes(out i,out k,out u);
         long total=k+u;
         long cpu=100-100*(i-idle0)/Math.Max(1,total-total0);idle0=i;total0=total;
         ulong[] mem=new ulong[8];mem[0]=64;GlobalMemoryStatusEx(mem);
-        if(!gpuBusy&&stats){
+        if(!gpuBusy&&stats&&GpuSampleDue(manualGame||detectedGame!="")){
             gpuBusy=true;
             await System.Threading.Tasks.Task.Run((Action)SampleGpu);gpuBusy=false;if(IsDisposed)return;
         }

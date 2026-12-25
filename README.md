@@ -6,6 +6,8 @@ With a wallpaper running, minimize or close the editor to keep the wallpaper run
 
 For native video wallpapers the editor's WebView2 processes exit after a short shutdown delay. Sign-in restoration briefly uses the editor to read the library before releasing it. Browser-based wallpapers still need WebView2 for playback. Gaming mode pauses wallpaper animation and video while desktop widgets keep updating. An explicit wallpaper pause also pauses widgets. Tray controls and native weather updates work with the editor closed.
 
+In Gaming mode the System widget refreshes CPU and RAM every second and GPU usage about every three seconds. Both screens share the same readings. Aura checks the detected game every two seconds and scans for other games when it exits. For Java games such as Mindustry, Aura also checks that the game window still belongs to the same process and has a recognized title.
+
 Windows automatically uses the [Rust renderer](native/README.md) for supported video wallpapers. Each display can independently use the WebView2 player for other scenes or when native playback fails. The editor still uses WebView2. Start with `Aura.exe --legacy` to force compatibility playback.
 
 A Three.js wallpaper studio for Windows and KDE Plasma 6. Customize the built-in animated fox and Pip avatar, bring your own media, or animate a model on a timeline.

@@ -7,6 +7,23 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
+partial class GameDetector {
+    internal static void TestTracking(){
+        using(var detector=new GameDetector(""))
+        using(var window=new Form{Text="Mindustry",ShowInTaskbar=false}){
+            // A hidden Java game may return to a launcher without exiting.
+            detector.javaWindow=window.Handle;
+            detector.Track(detector.self,"Mindustry",true);
+            var original=detector.running;
+            if(detector.Find()!="Mindustry"||original.IsClosed)
+                throw new InvalidOperationException("Lost hidden game");
+            window.Text="Launcher";
+            detector.Find();
+            if(!original.IsClosed)throw new InvalidOperationException("Retained stale game handle");
+        }
+    }
+}
+
 partial class Aura {
     bool benchmark,testingVideo;
 
@@ -191,6 +208,10 @@ partial class Aura {
     }
     async Task Benchmark(){
         await TestUpdates();
+        GameDetector.TestTracking();
+        gpuTicksToSkip=0;
+        Require(GpuSampleDue(true)&&!GpuSampleDue(true)&&!GpuSampleDue(true)&&GpuSampleDue(true),"Gaming GPU sample interval");
+        Require(GpuSampleDue(false)&&GpuSampleDue(false),"Immediate GPU sampling on resume");
         var games=new GameDetector("Custom Racer.exe, -dota2.exe, -Ignored-Win64-Shipping");
         Require(games.Matches("CUSTOM RACER",null)&&games.Matches("CS2",null)&&games.Matches("supertuxkart",null),"Game detection names");
         Require(!games.Matches("Dota2",null)&&!games.Matches("Ignored-Win64-Shipping",null),"Game exclusion");

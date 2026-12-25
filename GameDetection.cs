@@ -6,15 +6,21 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 
 partial class Aura {
     readonly System.Windows.Forms.Timer gameTimer=new System.Windows.Forms.Timer{Interval=2000};
     bool scanningGames;
     GameDetector detector;
     string detectedGame="";
+    void ReplaceDetector(GameDetector next){
+        // A running scan owns its detector until its continuation returns.
+        if(detector!=null&&!scanningGames)detector.Dispose();
+        detector=next;
+    }
     void ConfigureDetection(string rules){
         gameTimer.Stop();
-        detector=rules==null?null:new GameDetector(rules);
+        ReplaceDetector(rules==null?null:new GameDetector(rules));
         if(detector==null){SetDetectedGame("");return;}
         gameTimer.Start();
         ScanGames();
@@ -27,7 +33,10 @@ partial class Aura {
             string result=await Task.Run(()=>current.Find());
             if(!IsDisposed&&!Disposing&&current==detector)SetDetectedGame(result);
         }catch(System.ComponentModel.Win32Exception){} // Retry a failed snapshot next tick.
-        finally{scanningGames=false;}
+        finally{
+            if(current!=detector)current.Dispose();
+            scanningGames=false;
+        }
     }
     void SetDetectedGame(string name){
         if(detectedGame==name)return;
@@ -38,7 +47,7 @@ partial class Aura {
     }
 }
 
-sealed class GameDetector {
+sealed partial class GameDetector : IDisposable {
     static readonly StringComparer ignoreCase=StringComparer.OrdinalIgnoreCase;
     static readonly HashSet<string> known=new HashSet<string>((
         "cs2 dota2 Mindustry Unturned SlayTheSpire2 sts2 Minecraft.Windows RobloxPlayerBeta "+
@@ -97,22 +106,51 @@ sealed class GameDetector {
     [DllImport("user32.dll")] static extern bool EnumWindows(WindowCallback callback,IntPtr data);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window,out int pid);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr window,StringBuilder title,int capacity);
+    IntPtr javaWindow;
+    static string JavaTitle(IntPtr w,int id){
+        int pid;GetWindowThreadProcessId(w,out pid);
+        if(pid!=id)return "";
+        var title=new StringBuilder(128);
+        GetWindowText(w,title,title.Capacity);
+        string t=title.ToString();
+        if(t=="Mindustry"||t.StartsWith("Mindustry "))return "Mindustry";
+        if(t=="Minecraft"||t.StartsWith("Minecraft 1."))return "Minecraft";
+        return "";
+    }
     // Never classify every Java application as a game. Include minimized and hidden windows.
     string JavaGame(int id){
         string game="";
         EnumWindows(delegate(IntPtr w,IntPtr unused){
-            int pid;GetWindowThreadProcessId(w,out pid);
-            if(pid!=id)return true;
-            var title=new StringBuilder(128);
-            GetWindowText(w,title,title.Capacity);
-            string t=title.ToString();
-            if(t=="Mindustry"||t.StartsWith("Mindustry "))game="Mindustry";
-            if(t=="Minecraft"||t.StartsWith("Minecraft 1."))game="Minecraft";
+            game=JavaTitle(w,id);
+            if(game!="")javaWindow=w;
             return game=="";
         },IntPtr.Zero);
         return exclude.Contains(game)?"":game;
     }
+    // A wait handle identifies this process even if Windows later reuses its PID.
+    // Restricted processes simply fall back to the normal snapshot on each poll.
+    const uint Synchronize=0x00100000, WaitTimeout=258;
+    [DllImport("kernel32.dll")] static extern SafeWaitHandle OpenProcess(uint access,bool inherit,int pid);
+    [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(SafeWaitHandle handle,uint milliseconds);
+    SafeWaitHandle running;
+    string activeName;
+    int javaPid;
+    public void Dispose(){
+        if(running!=null){running.Dispose();running=null;}
+    }
+    string Track(int id,string game,bool java=false){
+        running=OpenProcess(Synchronize,false,id);
+        activeName=game;
+        javaPid=java?id:0;
+        return game;
+    }
     internal string Find(){
+        if(running!=null){
+            if(!running.IsInvalid&&WaitForSingleObject(running,0)==WaitTimeout&&
+               (javaPid==0||JavaTitle(javaWindow,javaPid)==activeName))return activeName;
+            // Another game may already be open. Scan before reporting a resume.
+            Dispose();
+        }
         RefreshCatalog();
         var processes=Process.GetProcesses();
         try{
@@ -121,11 +159,11 @@ sealed class GameDetector {
                     if(p.Id==self||p.SessionId!=session)continue;
                     string name=p.ProcessName;
                     if(exclude.Contains(name))continue;
-                    if(Matches(name,null))return name;
+                    if(Matches(name,null))return Track(p.Id,name);
                     if(ignoreCase.Equals(name,"java")||ignoreCase.Equals(name,"javaw")){
                         string title=JavaGame(p.Id);
-                        if(title!="")return title;
-                    }else if(catalog.ContainsKey(name)&&Matches(name,p.MainModule.FileName))return name;
+                        if(title!="")return Track(p.Id,title,true);
+                    }else if(catalog.ContainsKey(name)&&Matches(name,p.MainModule.FileName))return Track(p.Id,name);
                 }catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}catch(NotSupportedException){}
             }
         }finally{foreach(var p in processes)p.Dispose();}

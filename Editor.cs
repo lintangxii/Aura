@@ -173,7 +173,7 @@ partial class Aura {
         }
         exiting=true;
         if(openSignal!=null)openSignal.Dispose();
-        detector=null;gameTimer.Dispose();StopUpdates();
+        ReplaceDetector(null);gameTimer.Dispose();StopUpdates();
         timer.Stop();meter.Stop();videoTimer.Stop();spotify.Close();Stop();
         if(endpoint!=null)endpoint.Dispose();
         if(devices!=null)devices.Dispose();
