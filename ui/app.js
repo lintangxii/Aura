@@ -832,6 +832,17 @@ else{
  configureGames()
  // A hidden WebView can defer video.play() until the editor becomes visible.
  if(window.auraQuietStart)suspendScene(true)
+ if(window.auraNativeFixture){
+ const {testMovie}=await import('./test-video.mjs')
+ await E.asset('native-fixture',testMovie())
+ localStorage.videoShare='on'
+ for(const i of [0,1]){
+ localStorage['live'+i]=JSON.stringify({...preset('Native test',3),video:true,bg:'native-fixture',
+ widgets:[{type:'Calendar',x:30,y:30,size:100,opacity:100}]})
+ localStorage['stopped'+i]='no'
+ delete localStorage['pending'+i]
+ }
+ }
  await navigate('Home',state);send('ready')
 }
 if(test||wall)window.auraFrames=0

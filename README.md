@@ -1,5 +1,7 @@
 ﻿# Aura
 
+This branch includes an [experimental Rust video renderer](native/README.md) for Windows. Run `./build-rust.ps1 -Test` and start `Aura.exe --rust-video` to try it. The default player is unchanged.
+
 A Three.js wallpaper studio for Windows and KDE Plasma 6. Customize the built-in animated fox and Pip avatar, bring your own media, or animate a model on a timeline.
 
 ## Windows 0.4.5
