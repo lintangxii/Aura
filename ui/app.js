@@ -5,7 +5,7 @@ import {plasmaBridge} from './plasma.js'
 const plasma=!window.chrome?.webview
 const main=$('main'),stage=$('#stage'),bridge=window.chrome?.webview??plasmaBridge(location.search==='?wall'),send=m=>bridge.postMessage(m)
 const wall=location.search==='?wall',test=location.search==='?test'
-import {fields,sample,statsMessage,stats} from './motion.js'
+import {fields,sample,statsMessage,stats,widgets} from './motion.js'
 let gaming=false,blocked=false,hiddenPage=false,remaining=0,deadline=0
 function suspendScene(value){
  if(value===blocked)return
@@ -38,7 +38,7 @@ function features(){
  if(wall)send(launcher?'dock '+Math.round(launcher.x)+' '+Math.round(launcher.y):'dock -1 -1')
  else if(launcher)send('dock-list')
  const types=state.widgets.map(a=>a.type)
- send('features '+(state.follow||state.parallax||state.tracking&&/\.vrm$/i.test(state.modelName)?'pointer ':'')+(state.reactive||types.includes('Visualizer')?'audio ':'')+(types.includes('Music')?'music ':'')+(types.includes('System')?'metrics ':'')+(state.autoPause?'':'always'))
+ send('features '+(types.some(t=>t!=='Launcher')?'widgets ':'')+(types.includes('Visualizer')?'visualizer ':'')+(state.follow||state.parallax||state.tracking&&/\.vrm$/i.test(state.modelName)?'pointer ':'')+(state.reactive||types.includes('Visualizer')?'audio ':'')+(types.includes('Music')?'music ':'')+(types.includes('System')?'metrics ':'')+(state.autoPause?'':'always'))
 }
 async function weather(a=state){
  if(!a.city||!a.widgets.some(w=>w.type==='Weather'))return
@@ -142,7 +142,7 @@ function gameSettings(){
  '<p>Separate executable names with commas. Add a hyphen before a name to ignore it. Changes save when you leave the field.</p>'+
  '<label><input id="gaming" type="checkbox" '+(gaming?'checked':'')+'> Keep paused manually</label><p>Stays paused after games close. Also available from the tray.</p>'
 }
-let automatic=false,updateText='Version 0.4.6',startupReport='Check sign-in registration for this Windows account.'
+let automatic=false,updateText='Version 0.4.7',startupReport='Check sign-in registration for this Windows account.'
 const enabled=(id,initial)=>localStorage[id]===undefined?initial:localStorage[id]==='on'
 const setting=(id,name,initial=true)=>'<label><input type="checkbox" id="'+id+'" '+(enabled(id,initial)?'checked':'')+'> '+name+'</label>'
 function sendPerformance(){
@@ -158,7 +158,7 @@ function performancePanel(){
  setting('hideDock','Hide dock until pointer approaches',false)+'<hr>'
 }
 function updatePanel(){
- return '<hr><h2>Updates · 0.4.6</h2><label><input type="checkbox" id="automatic" '+(automatic?'checked':'')+'> Install stable updates automatically</label>'+
+ return '<hr><h2>Updates · 0.4.7</h2><label><input type="checkbox" id="automatic" '+(automatic?'checked':'')+'> Install stable updates automatically</label>'+
  '<p>Check GitHub daily. Verified updates take effect on the next launch.</p><p id="updateText">'+esc(updateText)+'</p>'+
  row(btn('checkRelease','Check now'),btn('accessRelease','GitHub access'))+btn('resetRelease','Use original version on next launch','','flat')
 }
@@ -827,7 +827,11 @@ bridge.addEventListener('message',e=>{
  if(test&&m==='test-workshop'){workshopTest=true;return}
  if(m.startsWith('spotify ')){spotifyStatus=m.slice(8);if(page==='Settings')draw();toast('Spotify · '+spotifyStatus);return}
  if(m.startsWith('apps ')){apps=m.slice(5);stats.apps=apps;if($('#dockNames'))$('#dockNames').textContent=apps;return}
- if(statsMessage(m)){if($('#peak'))$('#peak').value=stats.peak;return}
+ if(m==='widget-tick'||statsMessage(m)){
+ if(wall&&blocked)widgets(state,stage.clientWidth,stage.clientHeight,stats.peak,performance.now())
+ if($('#peak'))$('#peak').value=stats.peak
+ return
+ }
  if(m==='stop-all'){
  queue=[];bootSelect=false
  for(const key of Object.keys(localStorage))if(/^live\d+$/.test(key))localStorage['stopped'+key.slice(4)]='yes'

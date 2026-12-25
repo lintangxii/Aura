@@ -52,6 +52,9 @@ partial class Aura : Form {
         public bool opening;
         public bool idle, paused, sleeping, loading, audio, music, metrics, pointer, autoPause=true;
         public bool Awake {get{return !loading&&!paused&&!sleeping;}}
+        public bool gaming,visualizer,widgets;
+        public bool WidgetsAwake {get{return !loading&&!paused&&(!sleeping||gaming);}}
+        public bool SampleAudio {get{return audio&&(Awake||WidgetsAwake&&(nativeVideo||visualizer));}}
         public Point last;
     }
     Dictionary<int,Surface> surfaces=new Dictionary<int,Surface>();
@@ -105,9 +108,13 @@ partial class Aura : Form {
         }catch{gpu="-";}
     }
     async void Stats(object sender,EventArgs args){
-        foreach(var screen in surfaces.Values)if(screen.nativeVideo&&screen.Awake)RefreshWeather(screen);
-        bool stats=PreviewAwake&&previewMetrics||surfaces.Values.Any(a=>a.Awake&&a.metrics);
-        bool music=PreviewAwake&&previewMusic||surfaces.Values.Any(a=>a.Awake&&a.music);
+        foreach(var screen in surfaces.Values){
+            if(!screen.WidgetsAwake)continue;
+            if(screen.nativeVideo)RefreshWeather(screen);
+            else if(screen.gaming&&screen.widgets)screen.Core.PostWebMessageAsString("widget-tick");
+        }
+        bool stats=PreviewAwake&&previewMetrics||surfaces.Values.Any(a=>a.WidgetsAwake&&a.metrics);
+        bool music=PreviewAwake&&previewMusic||surfaces.Values.Any(a=>a.WidgetsAwake&&a.music);
         if(!stats&&!music)return;
         long i,k,u; GetSystemTimes(out i,out k,out u);
         long total=k+u;
@@ -119,7 +126,7 @@ partial class Aura : Form {
         }
         var info="stats "+Math.Max(0,Math.Min(100,cpu))+" "+(mem[0]>>32)+" "+gpu+" "+title;
         if(PreviewAwake&&(previewMetrics||previewMusic))Post(info);
-        foreach(var a in surfaces.Values)if(a.Awake&&(a.metrics||a.music)){
+        foreach(var a in surfaces.Values)if(a.WidgetsAwake&&(a.metrics||a.music)){
             if(a.nativeVideo){
                 a.scene.system="CPU  "+Math.Max(0,Math.Min(100,cpu))+"%  "+(gpu=="-"?"":"GPU  "+gpu+"%  ")+"RAM  "+(mem[0]>>32)+"%";
                 DrawWidgets(a,0,false);
@@ -370,7 +377,7 @@ partial class Aura : Form {
                     var coords=msg.Split(' ');int x,y;
                     if(coords.Length==3&&int.TryParse(coords[1],out x)&&int.TryParse(coords[2],out y))DockAt(surface,x,y);
                 }
-                if(msg.StartsWith("features ")){surface.audio=msg.Contains("audio");surface.music=msg.Contains("music");surface.metrics=msg.Contains("metrics");surface.pointer=msg.Contains("pointer");surface.autoPause=!msg.Contains("always");}
+                if(msg.StartsWith("features ")){surface.audio=msg.Contains("audio");surface.visualizer=msg.Contains("visualizer");surface.widgets=msg.Contains("widgets");surface.music=msg.Contains("music");surface.metrics=msg.Contains("metrics");surface.pointer=msg.Contains("pointer");surface.autoPause=!msg.Contains("always");}
                 if(msg=="video-fallback")Post(msg);
                 if(msg=="loaded"){surface.loading=false;CheckForeground();Sync(surface);ScreenApplied(surface);Status();}
                 if(msg.StartsWith("fail")){Remove(surfaces.First(pair=>pair.Value==surface).Key);Fail(msg);}
@@ -458,7 +465,8 @@ partial class Aura : Form {
             if(a.loading||a.desk.IsDisposed||!a.desk.IsHandleCreated)continue;
             bool idle=windows!=null&&!covered.Contains(a.bounds)&&FullyCovered(Screen.FromRectangle(a.bounds).WorkingArea,windows);
             bool sleep=gaming||idle||a.autoPause&&fullscreen&&(allDisplays||covered.Contains(a.bounds));
-            if(sleep!=a.sleeping||idle!=a.idle){
+            if(sleep!=a.sleeping||idle!=a.idle||gaming!=a.gaming){
+                a.gaming=gaming;
                 a.idle=idle;
                 a.sleeping=sleep;Sync(a);
                 Surface current;
@@ -474,7 +482,7 @@ partial class Aura : Form {
     void Tick(object o,EventArgs e){
         EditorTick();
         if(timer.Interval>=200||++ticks%5==0)CheckForeground();
-        bool sample=previewAudio&&PreviewAwake||surfaces.Values.Any(a=>a.audio&&a.Awake);
+        bool sample=previewAudio&&PreviewAwake||surfaces.Values.Any(a=>a.SampleAudio);
         timer.Interval=sample||surfaces.Values.Any(a=>a.Awake&&a.pointer)?50:250;
         string level="level 0";
         if(sample){
@@ -490,14 +498,14 @@ partial class Aura : Form {
             if(a.loading)continue;
             if(desk.IsDisposed||!desk.IsHandleCreated||GetParent(desk.Handle)==zero){Remove(pair.Key);if(!editorHidden)Restore();continue;}
             Rectangle b=a.bounds;
-            if(!a.Awake)continue;
+            if(!a.WidgetsAwake)continue;
             if(a.nativeVideo){
                 if(a.audio||a.scene.minute!=DateTime.Now.Minute)DrawWidgets(a,a.audio?int.Parse(level.Substring(6))/100f:0,a.audio);
                 continue;
             }
-            if(a.audio)a.Core.PostWebMessageAsString(level);
+            if(a.SampleAudio)a.Core.PostWebMessageAsString(level);
             Point p;
-            if(a.pointer&&GetCursorPos(out p)&&p!=a.last){
+            if(a.Awake&&a.pointer&&GetCursorPos(out p)&&p!=a.last){
                 a.last=p;a.Core.PostWebMessageAsString("pointer "+(p.X-b.X)+" "+(p.Y-b.Y)+" "+b.Width+" "+b.Height);
             }
         }

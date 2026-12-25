@@ -1,4 +1,4 @@
-﻿AURA   /   0.4.6   •   Windows x64 preview
+﻿AURA   /   0.4.7   •   Windows x64 preview
 
 Exit Aura. Run Setup for this account, or extract the ZIP and keep Aura.exe,
 Aura.exe.config, the DLLs and ui folder together. Remove Setup installations
@@ -52,12 +52,13 @@ STUDIO
   unfocused game can interfere with detection. Use Gaming mode in that case.
   Settings defaults to pausing eligible scenes on all displays. Choose
   Pause covered display to keep other screens running.
-• Settings → Gaming automatically pauses all displays and the preview
+• Settings → Gaming pauses wallpaper playback and the preview
   while a recognized game is running, even when minimized or in the
   background. This is on by default and independent of fullscreen rules.
   Playback resumes within a few seconds of the last game exiting unless
   a manual or fullscreen pause still applies. A manual Gaming mode pause
   stays on until you turn it off or exit Aura.
+  Desktop widgets keep updating during Gaming mode. Use Pause to freeze them too.
   Home and Settings show the detected game.
   Aura checks the current Windows session locally every two seconds.
   It uses known executable names, Windows GameConfigStore entries,
@@ -114,7 +115,7 @@ only in the native GitHub access dialog. Save a blank field to remove it.
 The token is encrypted for the current Windows account.
 With automatic updates enabled, interrupted downloads retry on the next
 launch or automatic check. Use Check now to retry manually. Install the
-full 0.4.6 package to upgrade the launcher that checks staged files.
+full 0.4.7 package to upgrade the launcher that checks staged files.
 Aura verifies the Windows ZIP against GitHub's SHA-256 asset digest, stages
 the next version in %LOCALAPPDATA%\AuraWall\Updates and switches when you
 next launch Aura. Trust only releases from the repository owner. The build

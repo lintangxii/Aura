@@ -56,7 +56,14 @@ partial class Aura {
         int count=Math.Min(2,Screens.Length);
         if(Environment.GetCommandLineArgs().Contains("--fallback-test")){
             for(int i=0;i<count;i++)await WaitRenderer(i,false);
-            NativeLog("PASS compatibility playback");
+            SetManualGame(true);
+            foreach(var a in surfaces.Values)
+                await a.Core.ExecuteScriptAsync("document.querySelector('#overlay .badge').textContent='stale'");
+            await Task.Delay(2300);
+            foreach(var a in surfaces.Values)
+                Require(!a.Awake&&await a.Core.ExecuteScriptAsync("document.querySelector('#overlay .badge').textContent!=='stale' && document.querySelector('video').paused")=="true","Browser gaming widget failed");
+            SetManualGame(false);
+            NativeLog("PASS compatibility playback and gaming widgets");
             return;
         }
         for(int n=0;n<120;n++){
@@ -78,8 +85,11 @@ partial class Aura {
             screens[0].paused=false;Sync(screens[0]);
         }
         SetManualGame(true);
+        // Force a calendar refresh without waiting for the next minute.
+        foreach(var a in screens){a.scene.widgets[0].last="stale";a.scene.minute=-1;}
         var before=screens.Select(s=>Rust.aura_frames(s.output)).ToArray();
         await Task.Delay(3200);
+        Require(screens.All(a=>a.scene.widgets[0].last!="stale"&&!a.Awake),"Native gaming widget failed");
         Require(before.SequenceEqual(screens.Select(s=>Rust.aura_frames(s.output))),"Rendering while paused");
         SetManualGame(false);
         await Task.Delay(3000);
@@ -199,7 +209,7 @@ partial class Aura {
             // Keep the last good reading if the weather service is offline.
             scene.weatherDue=DateTime.UtcNow.AddMinutes(5);
         }
-        if(!exiting&&a.Awake&&a.scene==scene)DrawWidgets(a,0,false);
+        if(!exiting&&a.WidgetsAwake&&a.scene==scene)DrawWidgets(a,0,false);
     }
     void NativeMessage(string msg){
         var parts=msg.Split(new[]{' '},3);
@@ -268,7 +278,7 @@ partial class Aura {
         }finally{transfer.Release();}
     }
     async void NativePlayback(Surface a){
-        if(a.Awake)DrawWidgets(a,0,false);
+        if(a.WidgetsAwake)DrawWidgets(a,0,false);
         Rust.aura_awake(a.output,a.paused||a.sleeping?0:1);
         videoTimer.Start();
         int generation=++pauseGeneration;

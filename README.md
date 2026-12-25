@@ -1,18 +1,18 @@
-﻿# Aura
+# Aura
 
 ## Running in the Windows tray
 
 With a wallpaper running, minimize or close the editor to keep the wallpaper running. Aura keeps the current scene draft in memory and disposes the editor. Double-click the tray icon, choose **Open Aura**, or launch Aura again to reopen it. Use **Exit Aura** in the tray to quit. Save unfinished work before exiting.
 
-For native video wallpapers the editor's WebView2 processes exit after a short shutdown delay. Sign-in restoration briefly uses the editor to read the library before releasing it. Browser-based wallpapers still need WebView2 for playback. Gaming mode, tray controls and native weather updates work with the editor closed.
+For native video wallpapers the editor's WebView2 processes exit after a short shutdown delay. Sign-in restoration briefly uses the editor to read the library before releasing it. Browser-based wallpapers still need WebView2 for playback. Gaming mode pauses wallpaper animation and video while desktop widgets keep updating. An explicit wallpaper pause also pauses widgets. Tray controls and native weather updates work with the editor closed.
 
 Windows automatically uses the [Rust renderer](native/README.md) for supported video wallpapers. Each display can independently use the WebView2 player for other scenes or when native playback fails. The editor still uses WebView2. Start with `Aura.exe --legacy` to force compatibility playback.
 
 A Three.js wallpaper studio for Windows and KDE Plasma 6. Customize the built-in animated fox and Pip avatar, bring your own media, or animate a model on a timeline.
 
-## Windows 0.4.6
+## Windows 0.4.7
 
-Download [Aura Setup](https://github.com/lintangxii/Aura/releases/download/v0.4.6/Aura-0.4.6-Setup.exe) for a per-user installation with a Start menu shortcut, or extract the [Windows ZIP](https://github.com/lintangxii/Aura/releases/download/v0.4.6/Aura-0.4.6-Windows.zip). Exit Aura before installing. Uninstall through Windows Settings → Apps → Installed apps. The uninstaller leaves your profile and library intact.
+Download [Aura Setup](https://github.com/lintangxii/Aura/releases/download/v0.4.7/Aura-0.4.7-Setup.exe) for a per-user installation with a Start menu shortcut, or extract the [Windows ZIP](https://github.com/lintangxii/Aura/releases/download/v0.4.7/Aura-0.4.7-Windows.zip). Exit Aura before installing. Uninstall through Windows Settings → Apps → Installed apps. The uninstaller leaves your profile and library intact.
 
 Settings → Desktop → Check startup shows the registered launcher. Windows can separately disable startup apps. Automatic updates are opt-in. Interrupted downloads retry at the next automatic check or launch. The launcher checks staged files before use and can download a damaged update again. To replace an older launcher, install Setup or extract the full ZIP.
 
@@ -77,7 +77,7 @@ From a clean Windows checkout with PowerShell 7 and Node installed, run
 The script packages the Git index, verifies the pinned Inno Setup compiler package or accepts
 `-Compiler <path-to-ISCC.exe>`, runs app tests, and compares installed files before uninstalling.
 Omit `-TestInstall` to skip installation. The verified build directory contains the ZIP,
-Setup and SHA256SUMS.txt. Publish these files together with a stable tag such as `v0.4.6`.
+Setup and SHA256SUMS.txt. Publish these files together with a stable tag such as `v0.4.7`.
 Only the versioned Windows ZIP is used by the updater. Verify its GitHub digest against SHA256SUMS.txt.
 
 ## Source
