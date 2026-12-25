@@ -1,4 +1,4 @@
-﻿AURA   /   0.4.3   •   Windows x64 preview
+﻿AURA   /   0.4.4   •   Windows x64 preview
 
 Run Aura.exe from the extracted Aura folder. Keep the DLLs and ui folder with it.
 Requires .NET Framework 4.8, Edge WebView2 Runtime and WebGL 2 for 3D.
@@ -86,9 +86,11 @@ from window bounds. After a longer pause Aura releases cached 3D resources
 and requests a lower WebView2 memory budget until playback resumes.
 The scene stays loaded, so the amount freed varies with the scene.
 
-Enable Start Aura when I sign in to Windows in Settings → Desktop to restore
-active wallpapers quietly in the tray after reboot and sign-in. Double-click
-the tray icon to open the editor. Stopped displays stay off.
+Open Aura once from its permanent folder in each Windows account. New profiles
+start automatically at sign-in. Existing profiles keep their setting. Change
+Start Aura when I sign in to Windows under Settings → Desktop. If Windows
+disabled Aura, use Windows Settings → Apps → Startup to allow it again.
+Double-click the tray icon to open the editor. Stopped displays stay off.
 
 LIBRARY AND SETTINGS
 Search by title, filter by media or collection, adjust thumbnail sizes and
@@ -96,7 +98,7 @@ mark favorites. Themes opens saved scenes with their widgets. Settings has
 a separate playlist for each screen. Check scenes in playback order, set
 the interval and start rotation. Manually applying a scene stops rotation on
 that monitor. Optional sign-in launch uses the AuraWall value in the current
-user's Windows Run key. Disable the option before moving the executable.
+user's Windows Run key. Open Aura again after moving the folder to update the path.
 Reapply after changing your display arrangement or restarting Explorer.
 
 UPDATES

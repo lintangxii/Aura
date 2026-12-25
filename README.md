@@ -2,6 +2,10 @@
 
 A Three.js wallpaper studio for Windows and KDE Plasma 6. Customize the built-in animated fox and Pip avatar, bring your own media, or animate a model on a timeline.
 
+## Windows startup (0.4.4)
+
+Extract the ZIP to a permanent folder and open Aura.exe once in each Windows account. New profiles start automatically at sign-in and restore active wallpapers in the tray. Use **Settings → Desktop → Start Aura when I sign in to Windows** to change this. Existing profiles keep their setting. If Windows disabled Aura, enable it under **Settings → Apps → Startup** in Windows.
+
 ## Apply to all screens on Windows (0.4.3)
 
 Choose **All screens** in the display picker and click **Apply to all**, or use **Apply to all screens** on Home while a wallpaper is running. Aura copies the current scene and its settings to each connected display and stops playlist rotation on those displays. You can still change or pause each display independently.
@@ -16,7 +20,7 @@ Windows prepares playback copies locally on first use. Studio keeps the original
 
 - Per-display smart idle and lower memory use during pauses
 - A 12-app dock with folders, custom icons, running indicators and optional auto-hide
-- Quiet sign-in startup from Settings → Desktop
+- Automatic sign-in startup for new Windows profiles
 - Opt-in GitHub Releases updates with checksum verification and rollback
 
 - Offline U²-Net image cutouts with ONNX Runtime Web
@@ -55,11 +59,11 @@ The [user guide](README.txt) covers controls, privacy, supported formats, limita
 ## Release packaging
 
 Build the intended commit with `build.cmd`. From the repository root run
-`git archive --format=zip --prefix=Aura/ --add-file=Aura.exe -o ../Aura-0.4.3-Windows.zip HEAD`.
+`git archive --format=zip --prefix=Aura/ --add-file=Aura.exe -o ../Aura-0.4.4-Windows.zip HEAD`.
 Test the extracted copy with `Aura.exe --test --gaming-test` and
 `Aura.exe --check --startup`. For a future release, bump the version in
-Updates.cs, ui/app.js and the guides. Use a stable tag such as `v0.4.3`
-and attach `Aura-0.4.3-Windows.zip` to its GitHub Release. The updater
+Updates.cs, ui/app.js and the guides. Use a stable tag such as `v0.4.4`
+and attach `Aura-0.4.4-Windows.zip` to its GitHub Release. The updater
 requires the asset digest and ignores source-only tags, drafts and previews.
 
 ## Source

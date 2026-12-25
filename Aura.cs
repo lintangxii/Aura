@@ -2,7 +2,6 @@
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
-using Microsoft.Win32;
 using NAudio.CoreAudioApi;
 using Windows.Media.Control;
 using System.Drawing;
@@ -63,12 +62,11 @@ partial class Aura : Form {
     [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out long idle,out long kernel,out long user);
     [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx([In,Out] ulong[] memory);
     long idle0,total0;
-    string runKey=@"Software\Microsoft\Windows\CurrentVersion\Run";
+    bool newProfile,startupEnabled;
     void Post(string text) { if(!view.IsDisposed && view.CoreWebView2!=null)view.CoreWebView2.PostWebMessageAsString(text); }
     Screen[] Screens {get{return Screen.AllScreens.OrderByDescending(a=>a.Primary).ToArray();}}
     void Setup(){
-        bool enabled=false;
-        using(var k=Registry.CurrentUser.OpenSubKey(runKey)) enabled=k!=null&&k.GetValue("AuraWall")!=null;
+        bool enabled=startupEnabled;
         Post("screens "+string.Join(",",Screens.Select(a=>a.Bounds.Width+"×"+a.Bounds.Height))+" "+(enabled?"yes":"no")+" "+(startup?"boot":"manual"));
         if(!startup)Status();
         startup=false;
@@ -132,6 +130,7 @@ partial class Aura : Form {
     static string testPath=Path.Combine(Path.GetTempPath(),"AuraTestView");
     void Fail(string s) {
         if(test||check){Environment.ExitCode=1;File.WriteAllText(Path.Combine(testPath,"error.txt"),s);Close();}
+        else if(quietStart&&tray!=null)tray.ShowBalloonTip(5000,"Aura",s,ToolTipIcon.Warning);
         else MessageBox.Show(this,s,"Aura");
     }
     Aura(bool boot){quietStart=startup=boot&&!test;benchmark=test&&Environment.GetCommandLineArgs().Contains("--gaming-test");
@@ -147,10 +146,14 @@ partial class Aura : Form {
             try{
                 if(quietStart){
                     tray.Visible=true;Hide();
-                    for(int n=0;n<40&&FindWindow("Progman",null)==zero;n++)await System.Threading.Tasks.Task.Delay(250);
+                    for(int n=0;n<120&&!IsDisposed;n++){
+                        if(FindWindow("Progman",null)!=zero&&FindWindow("Shell_TrayWnd",null)!=zero)break;
+                        await System.Threading.Tasks.Task.Delay(250);
+                    }
                     if(IsDisposed)return;
                 }
                 string folder=(test||check)?Path.Combine(testPath,"testprofile"):Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AuraWall","Profile");
+                newProfile=!Directory.Exists(folder);
                 env=await CoreWebView2Environment.CreateAsync(null,folder);
                 if(test)File.AppendAllText(Path.Combine(testPath,"trace.log"),"env ");await Init(view,test?"?test":"");
             }catch(Exception e){Fail(e.ToString());}
@@ -275,6 +278,8 @@ partial class Aura : Form {
                 }
                 if(msg=="ready"){
                     if(check&&quietStart)await c.ExecuteScriptAsync("localStorage.live0=JSON.stringify({name:'Startup test',bg:0,fx:'None',fps:30});localStorage.stopped0='no';localStorage.stopped1='yes'");
+                    if(check)TestStartupRegistration();
+                    else ConfigureStartup(null);
                     Setup();Post(previewSleeping?"suspend":"wake");
                     Budget(view,previewSleeping||!previewVisible);
                     if(!check)StartUpdates();
@@ -297,15 +302,13 @@ partial class Aura : Form {
                             }
                         }
                         var ui=await c.ExecuteScriptAsync("JSON.stringify([document.querySelector('h1').innerText,document.querySelectorAll('.tile').length,document.querySelector('.hero').innerText])");
-                        File.WriteAllText(Path.Combine(testPath,"startup.txt"),(quietStart?"hidden tray, display restored, stopped display skipped ":"")+ui);Close();return;
+                        File.WriteAllText(Path.Combine(testPath,"startup.txt"),"registration, move, update, disable, re-enable, migration passed. "+(quietStart?"hidden tray, display restored, stopped display skipped ":"")+ui);Close();return;
                     }
                 }
                 if(msg.StartsWith("features ")){previewAudio=msg.Contains("audio");previewMusic=msg.Contains("music");previewMetrics=msg.Contains("metrics");}
-                if(msg.StartsWith("startup ")){
-                    try{using(var k=Registry.CurrentUser.CreateSubKey(runKey)){
-                        if(msg=="startup yes")k.SetValue("AuraWall","\""+Application.ExecutablePath+"\" --startup");
-                        else k.DeleteValue("AuraWall",false);
-                    }}catch(Exception ex){Fail(ex.Message);}Setup();
+                if(!check&&(msg=="startup yes"||msg=="startup no")){
+                    ConfigureStartup(msg=="startup yes");
+                    Setup();
                 }
                 if(msg.StartsWith("spotify ")){
                     try{
