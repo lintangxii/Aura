@@ -13,7 +13,7 @@ using System.Windows.Forms;
 using System.Web.Script.Serialization;
 
 partial class Aura {
-    static readonly Version Release=new Version("0.4.4");
+    static readonly Version Release=new Version("0.4.5");
     static string UpdateHome {get{if(test||check)return Path.Combine(testPath,"updates");return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AuraWall","Updates");}}
     static string UpdateFile(string name){return Path.Combine(UpdateHome,name);}
     const string api="https://api.github.com/repos/lintangxii/Aura/releases/";
@@ -62,10 +62,42 @@ partial class Aura {
             }
         }
         string folder=Path.Combine(directory,"Aura");
-        foreach(string name in new[]{"Aura.exe","ui/index.html","ui/app.js","WebView2Loader.dll","Microsoft.Web.WebView2.Core.dll","Microsoft.Web.WebView2.WinForms.dll"})
+        foreach(string name in new[]{"Aura.exe","Aura.exe.config","NAudio.dll","ui/index.html","ui/app.js","ui/engine.js","ui/video.js","WebView2Loader.dll","Microsoft.Web.WebView2.Core.dll","Microsoft.Web.WebView2.WinForms.dll"})
             if(!File.Exists(Path.Combine(folder,name)))throw new InvalidDataException();
         if(System.Reflection.AssemblyName.GetAssemblyName(Path.Combine(folder,"Aura.exe")).Name!="Aura")throw new InvalidDataException();
+        // Persist a receipt only after all files have been written and checked.
+        File.WriteAllText(Path.Combine(directory,"receipt"),Receipt(folder));
         return folder;
+    }
+    static string Receipt(string folder){
+        var entries=new List<string>();
+        foreach(string file in Directory.GetFiles(folder,"*",SearchOption.AllDirectories).OrderBy(s=>s,StringComparer.Ordinal)){
+            using(var sha=SHA256.Create())
+            using(var input=File.OpenRead(file))
+                entries.Add(file.Substring(folder.Length)+":"+BitConverter.ToString(sha.ComputeHash(input)));
+        }
+        return Digest(Encoding.UTF8.GetBytes(string.Join("\n",entries)));
+    }
+    static bool repairNeeded;
+    static Version ValidStage(out string folder){
+        folder=null;
+        if(!File.Exists(UpdateFile("current")))return null;
+        try{
+            var parts=ReadPrivate("current").Split('|');
+            var version=ParseVersion(parts[0]);
+            if(version!=null&&version<=Release)return null;
+            if(version==null||parts.Length!=2||!Regex.IsMatch(parts[1],"^[a-f0-9]{32}$"))throw new InvalidDataException();
+            var directory=UpdateFile(parts[1]);
+            var candidate=Path.Combine(directory,"Aura");
+            if(!File.Exists(Path.Combine(candidate,"Aura.exe"))||
+                File.ReadAllText(Path.Combine(directory,"receipt"))!=Receipt(candidate))throw new InvalidDataException();
+            folder=candidate;
+            return version;
+        }catch(Exception){
+            // Keep the stable launcher usable. The next successful stage atomically replaces current.
+            repairNeeded=true;
+            return null;
+        }
     }
     static void SavePrivate(string name,string value){
         Directory.CreateDirectory(UpdateHome);
@@ -79,12 +111,9 @@ partial class Aura {
     }
     static bool LaunchNewer(bool boot){
         try{
-            string value=ReadPrivate("current");
-            var parts=value.Split('|');
-            if(parts.Length!=2||!Regex.IsMatch(parts[1],"^[a-f0-9]{32}$"))return false;
-            Version version=ParseVersion(parts[0]);
-            if(version==null||version<=Release)return false;
-            string folder=Path.Combine(UpdateHome,parts[1],"Aura");
+            string folder;
+            if(ValidStage(out folder)==null)return false;
+            if(!test&&!check)RememberLauncher();
             string args=test?"--dock-probe":boot?"--startup --updated":"--updated";
             using(var process=Process.Start(new ProcessStartInfo(Path.Combine(folder,"Aura.exe"),args){WorkingDirectory=folder,UseShellExecute=false}))
                 return process!=null&&(!test||process.WaitForExit(5000)&&process.ExitCode==23);
@@ -123,10 +152,10 @@ partial class Aura {
     }
     void StartUpdates(){
         updateTimer.Tick+=delegate{CheckDaily();};updateTimer.Start();
-        ReportUpdate(updateStatus);CheckDaily();
+        ReportUpdate(repairNeeded?"Incomplete update. Check now to download again.":updateStatus);CheckDaily();
     }
     void CheckDaily(){
-        if(Automatic&&DateTime.UtcNow-File.GetLastWriteTimeUtc(UpdateFile("checked"))>=TimeSpan.FromDays(1))CheckRelease(true);
+        if(Automatic&&(repairNeeded||DateTime.UtcNow-File.GetLastWriteTimeUtc(UpdateFile("checked"))>=TimeSpan.FromDays(1)))CheckRelease(true);
     }
     void StopUpdates(){updatesStopped=true;updateTimer.Dispose();}
     void UpdateCommand(string msg){
@@ -159,17 +188,18 @@ partial class Aura {
         try{
             ReportUpdate("Checking GitHub Releases…");
             string token=ReadPrivate("access");
-            if(automatic)File.WriteAllText(UpdateFile("checked"),"");
+            if(automatic)File.Delete(UpdateFile("checked"));
             byte[] metadata=await fetch("latest",token,false);
             if(updatesStopped)return;
             var info=new JavaScriptSerializer().Deserialize<ReleaseInfo>(Encoding.UTF8.GetString(metadata));
             Version version;
             var asset=SelectAsset(info,out version);
             if(version==null||info.draft||info.prerelease)throw new InvalidDataException();
-            if(version<=Release){ReportUpdate("Aura "+Release+" is up to date.");return;}
+            if(version<=Release){if(automatic)File.WriteAllText(UpdateFile("checked"),"");ReportUpdate("Aura "+Release+" is up to date.");return;}
             if(asset==null)throw new InvalidDataException();
-            var pending=ParseVersion(ReadPrivate("current").Split('|')[0]);
-            if(pending!=null&&pending>=version){ReportUpdate("Version "+version+" is ready on next launch.");return;}
+            string staged;
+            var pending=ValidStage(out staged);
+            if(pending!=null&&pending>=version){if(automatic)File.WriteAllText(UpdateFile("checked"),"");ReportUpdate("Version "+version+" is ready on next launch.");return;}
             if(!automatic&&MessageBox.Show(this,"Install Aura "+version+" for the next launch?","Aura update",MessageBoxButtons.YesNo)!=DialogResult.Yes){ReportUpdate("Version "+version+" available.");return;}
             if(automatic&&!Automatic)return;
             ReportUpdate("Downloading Aura "+version+"…");
@@ -179,6 +209,8 @@ partial class Aura {
             await Task.Run(()=>ExtractRelease(bytes,asset.digest,UpdateFile(id)));
             if(updatesStopped||automatic&&!Automatic)return;
             SavePrivate("current",version+"|"+id);
+            repairNeeded=false;
+            if(automatic)File.WriteAllText(UpdateFile("checked"),"");
             ReportUpdate("Version "+version+" installed. Exit and reopen Aura.");
         }catch(FileNotFoundException){ReportUpdate("No visible release. For private releases set GitHub access.");}
         catch(InvalidDataException){ReportUpdate("Invalid release or checksum. Current version kept.");}

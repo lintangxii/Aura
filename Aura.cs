@@ -182,6 +182,7 @@ partial class Aura : Form {
         await v.EnsureCoreWebView2Async(env);
         var c=v.CoreWebView2;
         if(benchmark)await c.AddScriptToExecuteOnDocumentCreatedAsync("window.auraBenchmark=true");
+        if(quietStart&&v==view)await c.AddScriptToExecuteOnDocumentCreatedAsync("window.auraQuietStart=true");
         if(v!=view)VideoRequests(c,v);
         c.SetVirtualHostNameToFolderMapping("aura.local",Path.Combine(root,"ui"),CoreWebView2HostResourceAccessKind.Deny);
         c.Settings.AreDefaultContextMenusEnabled=false;
@@ -306,6 +307,7 @@ partial class Aura : Form {
                     }
                 }
                 if(msg.StartsWith("features ")){previewAudio=msg.Contains("audio");previewMusic=msg.Contains("music");previewMetrics=msg.Contains("metrics");}
+                if(!check&&msg=="startup diagnose"){DiagnoseStartup();Setup();}
                 if(!check&&(msg=="startup yes"||msg=="startup no")){
                     ConfigureStartup(msg=="startup yes");
                     Setup();

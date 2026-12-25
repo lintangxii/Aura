@@ -18,6 +18,26 @@ partial class Aura {
             return run==null?null:run.GetValue(StartupName) as string;
     }
 
+    // A staged release must never replace the installed launcher in the Run key.
+    static bool StagedPath(string path){
+        return path!=null&&path.StartsWith(UpdateHome+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase);
+    }
+    static void RememberLauncher(){
+        if(StagedPath(Application.ExecutablePath))return;
+        using(var prefs=Registry.CurrentUser.CreateSubKey(StartupPreferences))
+            prefs.SetValue("Launcher",Application.ExecutablePath);
+    }
+    static string Launcher(RegistryKey prefs,string executable,string previous,bool updated){
+        if(!updated&&!StagedPath(executable))return executable;
+        string saved=prefs.GetValue("Launcher") as string;
+        if(!StagedPath(saved)&&File.Exists(saved))return saved;
+        if(previous!=null&&previous.StartsWith("\"",StringComparison.Ordinal)&&previous.EndsWith("\" --startup",StringComparison.Ordinal)
+            &&previous.Length>StartupCommand("").Length){
+            string path=previous.Substring(1,previous.Length-StartupCommand("").Length);
+            if(!StagedPath(path)&&File.Exists(path))return path;
+        }
+        return null;
+    }
     // A missing entry after first launch is an opt-out, including external removal.
     // Older versions had no marker, so preserve their setting on migration.
     static bool RegisterStartup(RegistryKey user,string executable,bool fresh,bool updated,bool? choice){
@@ -25,11 +45,10 @@ partial class Aura {
         using(var prefs=user.CreateSubKey(StartupPreferences)){
             bool first=prefs.GetValue("StartupInitialized")==null;
             bool enable=choice??(previous!=null||(first&&fresh));
-            string command=StartupCommand(executable);
-            // Keep sign-in pointed at the original launcher when running a staged update.
-            if(updated&&previous!=null&&previous.EndsWith("\" --startup",StringComparison.Ordinal)
-                &&previous.StartsWith("\"",StringComparison.Ordinal)&&previous.Length>StartupCommand("").Length
-                &&File.Exists(previous.Substring(1,previous.Length-StartupCommand("").Length)))command=previous;
+            string launcher=Launcher(prefs,executable,previous,updated);
+            if(launcher!=null)prefs.SetValue("Launcher",launcher);
+            if(enable&&launcher==null)throw new IOException("Open the installed Aura.exe once to register startup.");
+            string command=StartupCommand(launcher);
             string desired=enable?command:null;
             if(!string.Equals(previous,desired,StringComparison.OrdinalIgnoreCase)){
                 using(var run=user.CreateSubKey(RunPath)){
@@ -43,6 +62,22 @@ partial class Aura {
         }
     }
 
+    static string StartupReport(RegistryKey user){
+        var command=ReadStartup(user);
+        if(command==null)return "Off. No sign-in entry for this Windows account.";
+        using(var prefs=user.OpenSubKey(StartupPreferences)){
+            string path=prefs==null?null:prefs.GetValue("Launcher") as string;
+            if(!File.Exists(path)||StagedPath(path)||!string.Equals(command,StartupCommand(path),StringComparison.OrdinalIgnoreCase))
+                return "Launcher missing or changed. Reopen the installed Aura.exe.";
+            return "Registered for sign-in. Windows Startup Apps must also allow Aura. Launcher: "+path;
+        }
+    }
+    void DiagnoseStartup(){
+        try{
+            startupEnabled=ReadStartup(Registry.CurrentUser)!=null;
+            Post("startup-report "+StartupReport(Registry.CurrentUser));
+        }catch(Exception ex){Post("startup-report "+ex.Message);}
+    }
     void ConfigureStartup(bool? choice){
         try{
             startupEnabled=RegisterStartup(Registry.CurrentUser,Application.ExecutablePath,newProfile,
@@ -52,6 +87,7 @@ partial class Aura {
         }catch(Exception ex){
             Post("startup-state error "+ex.Message);
         }
+        DiagnoseStartup();
     }
 
     // Exercise real registry reads and writes under an isolated, non-startup key.
@@ -64,7 +100,12 @@ partial class Aura {
                 Require(RegisterStartup(user,app,true,false,null),"New Windows profile");
                 Require(ReadStartup(user)==StartupCommand(app),"Wrong sign-in command");
                 Require(RegisterStartup(user,moved,false,true,null)&&ReadStartup(user)==StartupCommand(app),"Staged update replaced launcher");
+                Require(!RegisterStartup(user,moved,false,true,false)&&StartupReport(user).StartsWith("Off."),"Staged opt-out");
+                Require(RegisterStartup(user,moved,false,true,true)&&ReadStartup(user)==StartupCommand(app)&&StartupReport(user).Contains(app),"Staged re-enable");
+                Require(!RegisterStartup(user,moved,false,true,false),"Staged second disable");
+                Require(RegisterStartup(user,app,false,false,true),"Launcher restore");
                 Require(RegisterStartup(user,moved,false,false,null)&&ReadStartup(user)=="\""+moved+"\" --startup","Moved installation");
+                Require(StartupReport(user).StartsWith("Launcher missing"),"Missing launcher diagnostic");
                 Require(!RegisterStartup(user,moved,false,false,false)&&ReadStartup(user)==null,"Disable startup");
                 Require(!RegisterStartup(user,app,true,false,null)&&ReadStartup(user)==null,"Startup opt-out lost");
                 Require(RegisterStartup(user,app,false,false,true),"Re-enable startup");

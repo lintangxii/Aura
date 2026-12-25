@@ -61,7 +61,7 @@ partial class Aura {
     static byte[] UpdateFixture(string extra){
         using(var stream=new MemoryStream()){
             using(var zip=new System.IO.Compression.ZipArchive(stream,System.IO.Compression.ZipArchiveMode.Create,true)){
-                foreach(string file in new[]{"Aura.exe","ui/index.html","ui/app.js","WebView2Loader.dll","Microsoft.Web.WebView2.Core.dll","Microsoft.Web.WebView2.WinForms.dll",extra})
+                foreach(string file in new[]{"Aura.exe","Aura.exe.config","NAudio.dll","ui/index.html","ui/app.js","ui/engine.js","ui/video.js","WebView2Loader.dll","Microsoft.Web.WebView2.Core.dll","Microsoft.Web.WebView2.WinForms.dll",extra})
                     using(var target=zip.CreateEntry("Aura/"+file).Open()){
                         if(!file.StartsWith(".."))using(var source=File.OpenRead(Path.Combine(root,file)))source.CopyTo(target);
                     }
@@ -97,6 +97,21 @@ partial class Aura {
         var metadata=System.Text.Encoding.UTF8.GetBytes(new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(release));
         await RunUpdate(true,(endpoint,token,binary)=>Task.FromResult(binary?good:metadata));
         Require(LaunchNewer(false),"Staged version did not launch: "+updateStatus);
+        string stage;
+        Require(ValidStage(out stage)!=null,"No receipt");
+        File.Delete(Path.Combine(stage,"ui","engine.js"));
+        Require(!LaunchNewer(false)&&repairNeeded,"Incomplete stage launched");
+        await RunUpdate(true,(endpoint,token,binary)=>Task.FromResult(binary?new byte[1]:metadata));
+        Require(!File.Exists(UpdateFile("checked"))&&!LaunchNewer(false),"Interrupted download blocked retry");
+        await RunUpdate(true,(endpoint,token,binary)=>Task.FromResult(binary?good:metadata));
+        Require(LaunchNewer(false)&&!repairNeeded&&File.Exists(UpdateFile("checked")),"Redownload failed");
+        Require(ValidStage(out stage)!=null,"Missing repaired stage");
+        File.AppendAllText(Path.Combine(stage,"ui","index.html"),"corrupt");
+        Require(!LaunchNewer(false),"Corrupt file accepted");
+        File.WriteAllText(UpdateFile("current"),"interrupted");
+        await RunUpdate(true,(endpoint,token,binary)=>Task.FromResult(binary?good:metadata));
+        Require(LaunchNewer(false),"Damaged update pointer not replaced");
+        File.AppendAllText(Path.Combine(testPath,"pass.txt")," interrupted-download staged-repair");
         UpdateCommand("update reset");
         Require(!Automatic&&!LaunchNewer(false),"Rollback retained active update");
     }

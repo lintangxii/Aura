@@ -1,6 +1,9 @@
-﻿AURA   /   0.4.4   •   Windows x64 preview
+﻿AURA   /   0.4.5   •   Windows x64 preview
 
-Run Aura.exe from the extracted Aura folder. Keep the DLLs and ui folder with it.
+Exit Aura. Run Setup for this account, or extract the ZIP and keep Aura.exe,
+Aura.exe.config, the DLLs and ui folder together. Remove Setup installations
+in Windows Settings → Apps → Installed apps. Your library stays on this PC.
+Settings → Desktop → Check startup reports the registered launcher path.
 Requires .NET Framework 4.8, Edge WebView2 Runtime and WebGL 2 for 3D.
 The build is unsigned. No administrator privileges or online account needed.
 
@@ -107,6 +110,9 @@ Automatic installation is opt-in. Private releases need a fine-grained
 GitHub token with read-only Contents access to lintangxii/Aura. Enter it
 only in the native GitHub access dialog. Save a blank field to remove it.
 The token is encrypted for the current Windows account.
+With automatic updates enabled, interrupted downloads retry on the next
+launch or automatic check. Use Check now to retry manually. Install the
+full 0.4.5 package to upgrade the launcher that checks staged files.
 Aura verifies the Windows ZIP against GitHub's SHA-256 asset digest, stages
 the next version in %LOCALAPPDATA%\AuraWall\Updates and switches when you
 next launch Aura. Trust only releases from the repository owner. The build

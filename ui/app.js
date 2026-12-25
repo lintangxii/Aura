@@ -99,7 +99,7 @@ function gameSettings(){
  '<p>Separate executable names with commas. Add a hyphen before a name to ignore it. Changes save when you leave the field.</p>'+
  '<label><input id="gaming" type="checkbox" '+(gaming?'checked':'')+'> Keep paused manually</label><p>Stays paused after games close. Also available from the tray.</p>'
 }
-let automatic=false,updateText='Version 0.4.4'
+let automatic=false,updateText='Version 0.4.5',startupReport='Check sign-in registration for this Windows account.'
 const enabled=(id,initial)=>localStorage[id]===undefined?initial:localStorage[id]==='on'
 const setting=(id,name,initial=true)=>'<label><input type="checkbox" id="'+id+'" '+(enabled(id,initial)?'checked':'')+'> '+name+'</label>'
 function sendPerformance(){
@@ -115,14 +115,14 @@ function performancePanel(){
  setting('hideDock','Hide dock until pointer approaches',false)+'<hr>'
 }
 function updatePanel(){
- return '<hr><h2>Updates · 0.4.4</h2><label><input type="checkbox" id="automatic" '+(automatic?'checked':'')+'> Install stable updates automatically</label>'+
+ return '<hr><h2>Updates · 0.4.5</h2><label><input type="checkbox" id="automatic" '+(automatic?'checked':'')+'> Install stable updates automatically</label>'+
  '<p>Check GitHub daily. Verified updates take effect on the next launch.</p><p id="updateText">'+esc(updateText)+'</p>'+
  row(btn('checkRelease','Check now'),btn('accessRelease','GitHub access'))+btn('resetRelease','Use original version on next launch','','flat')
 }
 function settings(){
  const desktop=plasma?'<h2>KDE Plasma</h2><p>Change the wallpaper type in Desktop and Wallpaper settings to stop Aura. Windows gaming, system audio, launcher and media integrations are unavailable.</p>'+controls():
  performancePanel()+'<h2>Gaming</h2>'+gameSettings()+'<label>When an app goes fullscreen<select id="scope">'+options(['Pause all displays','Pause covered display'],localStorage.scope||'Pause all displays')+'</select></label><p>Uses each scene’s fullscreen pause setting.</p><hr><h2>Desktop</h2><label>Target display'+monitorMenu()+'</label><br>'+controls()+
- '<label><input type="checkbox" id="boot" '+(boot?'checked':'')+'> Start Aura when I sign in to Windows</label><p>Start quietly in the tray and restore active wallpapers. Windows Startup Apps must also allow Aura.</p>'
+ '<label><input type="checkbox" id="boot" '+(boot?'checked':'')+'> Start Aura when I sign in to Windows</label><p id="startupReport" style="overflow-wrap:anywhere">'+esc(startupReport)+'</p>'+btn('diagnoseStartup','Check startup')
  return '<div class="prefs"><div class="panel">'+desktop+'<hr><h2>Appearance</h2><label>Interface<select id="appearance">'+options(['Midnight','OLED','Light'],localStorage.theme||'Midnight')+'</select></label><label>Accent <input type="color" id="accent" value="'+(localStorage.accent||'#c79aff')+'"></label><label><input type="checkbox" id="match" '+(localStorage.match==='yes'?'checked':'')+'> Match scene accent</label>'+(plasma?'':spotifyControls()+updatePanel())+'</div>'+
  '<div class="panel"><h2>Playlist</h2><p>Pick wallpapers in playback order. Starts on '+liveLabel()+'.</p><label>Minutes per wallpaper<input type="number" id="minutes" min="1" max="1440" value="'+(localStorage['minutes'+monitor]||15)+'"></label><br>'+row(btn('rotate','Start rotation','Animation','primary'),btn('noRotate','Stop'))+'<hr>'+[...saved,...originals].map((a,i)=>'<label><input type="checkbox" data-playlist="'+i+'" '+(playlist().includes(key(a))?'checked':'')+'> '+esc(a.name)+'</label>').join('')+'</div></div>'
 }
@@ -597,6 +597,7 @@ async function act(k){
  case 'spotifyOff':return send('spotify disconnect')
  case 'dockPick':return send('dock-pick')
  case 'clearPlayback':await E.clearVideoCache();return toast('Video cache cleared')
+ case 'diagnoseStartup':return send('startup diagnose')
  case 'checkRelease':return send('update check')
  case 'accessRelease':return send('update access')
  case 'resetRelease':if(confirm('Disable automatic updates and switch back to your original copy on next launch?'))send('update reset');return
@@ -741,6 +742,11 @@ stage.onpointermove=e=>{
 stage.onwheel=e=>{if(page==='Studio'&&state.model&&!wall){state.scale=Math.max(5,Math.min(300,state.scale-Math.sign(e.deltaY)*5));if(panel==='Model')$('#props').innerHTML=props()}}
 bridge.addEventListener('message',e=>{
  let m=e.data
+ if(m.startsWith('startup-report ')){
+ startupReport=m.slice('startup-report '.length)
+ if($('#startupReport'))$('#startupReport').textContent=startupReport
+ return
+ }
  if(m.startsWith('startup-state ')){
  const result=m.slice(14)
  if(result.startsWith('error '))return toast('Could not save Windows startup. '+result.slice(6))
@@ -824,6 +830,8 @@ else{
  sendPerformance()
  send(localStorage.scope==='Pause covered display'?'scope covered':'scope all')
  configureGames()
+ // A hidden WebView can defer video.play() until the editor becomes visible.
+ if(window.auraQuietStart)suspendScene(true)
  await navigate('Home',state);send('ready')
 }
 if(test||wall)window.auraFrames=0
@@ -945,6 +953,7 @@ async function regressions(wait){
  await E.asset('video-v1:test',testMovie())
  await act('clearPlayback')
  check(!await E.asset('video-v1:test')&&await E.asset(state.bg),'clear cached videos preserves original')
+ check($('#startupReport')&&$('[data-act="diagnoseStartup"]'),'startup diagnostic')
  check($('#boot')?.type==='checkbox'&&$('#automatic')?.type==='checkbox','startup and updates settings')
  for(const id of ['smartIdle','saveMemory','hideDock','videoShare','videoScale','video30']){
  const option=$('#'+id),start=option.checked

@@ -2,6 +2,12 @@
 
 A Three.js wallpaper studio for Windows and KDE Plasma 6. Customize the built-in animated fox and Pip avatar, bring your own media, or animate a model on a timeline.
 
+## Windows 0.4.5
+
+Download [Aura Setup](https://github.com/lintangxii/Aura/releases/download/v0.4.5/Aura-0.4.5-Setup.exe) for a per-user installation with a Start menu shortcut, or extract the [Windows ZIP](https://github.com/lintangxii/Aura/releases/download/v0.4.5/Aura-0.4.5-Windows.zip). Exit Aura before installing. Uninstall through Windows Settings → Apps → Installed apps. The uninstaller leaves your profile and library intact.
+
+Settings → Desktop → Check startup shows the registered launcher. Windows can separately disable startup apps. Automatic updates are opt-in. Interrupted downloads retry at the next automatic check or launch. The 0.4.5 launcher checks staged files before use and can download a damaged update again. To replace an older launcher, install Setup or extract the full ZIP.
+
 ## Windows startup (0.4.4)
 
 Extract the ZIP to a permanent folder and open Aura.exe once in each Windows account. New profiles start automatically at sign-in and restore active wallpapers in the tray. Use **Settings → Desktop → Start Aura when I sign in to Windows** to change this. Existing profiles keep their setting. If Windows disabled Aura, enable it under **Settings → Apps → Startup** in Windows.
@@ -58,13 +64,13 @@ The [user guide](README.txt) covers controls, privacy, supported formats, limita
 
 ## Release packaging
 
-Build the intended commit with `build.cmd`. From the repository root run
-`git archive --format=zip --prefix=Aura/ --add-file=Aura.exe -o ../Aura-0.4.4-Windows.zip HEAD`.
-Test the extracted copy with `Aura.exe --test --gaming-test` and
-`Aura.exe --check --startup`. For a future release, bump the version in
-Updates.cs, ui/app.js and the guides. Use a stable tag such as `v0.4.4`
-and attach `Aura-0.4.4-Windows.zip` to its GitHub Release. The updater
-requires the asset digest and ignores source-only tags, drafts and previews.
+From a clean Windows checkout with PowerShell 7 and Node installed, run
+`pwsh -File tools/release.ps1 -TestInstall` on a test account without an existing Setup installation.
+The script packages the Git index, verifies the pinned Inno Setup compiler package or accepts
+`-Compiler <path-to-ISCC.exe>`, runs app tests, and compares installed files before uninstalling.
+Omit `-TestInstall` to skip installation. The verified build directory contains the ZIP,
+Setup and SHA256SUMS.txt. Publish these files together with a stable tag such as `v0.4.5`.
+Only the versioned Windows ZIP is used by the updater. Verify its GitHub digest against SHA256SUMS.txt.
 
 ## Source
 
