@@ -192,11 +192,11 @@ partial class Aura : Form {
         v.Dock=DockStyle.Fill; v.DefaultBackgroundColor=BackColor;
         await v.EnsureCoreWebView2Async(env);
         var c=v.CoreWebView2;
-        if(rustOptIn&&v==view)await c.AddScriptToExecuteOnDocumentCreatedAsync("window.auraNative=true");
+        if(nativeEnabled&&v==view)await c.AddScriptToExecuteOnDocumentCreatedAsync("window.auraNative=true");
         if(benchmark)await c.AddScriptToExecuteOnDocumentCreatedAsync("window.auraBenchmark=true");
         if(nativeTest&&v==view)await c.AddScriptToExecuteOnDocumentCreatedAsync("window.auraNativeFixture=true");
         if(quietStart&&v==view)await c.AddScriptToExecuteOnDocumentCreatedAsync("window.auraQuietStart=true");
-        if(v!=view||rustOptIn)VideoRequests(c,v);
+        if(v!=view||nativeEnabled)VideoRequests(c,v);
         c.SetVirtualHostNameToFolderMapping("aura.local",Path.Combine(root,"ui"),CoreWebView2HostResourceAccessKind.Deny);
         c.Settings.AreDefaultContextMenusEnabled=false;
         c.Settings.AreDevToolsEnabled=false;
@@ -218,9 +218,11 @@ partial class Aura : Form {
         c.WebMessageReceived+=async (o,e)=>{
             if(!e.Source.StartsWith("https://aura.local/index.html"))return;
             string msg=e.TryGetWebMessageAsString();
-            if(rustOptIn&&v==view&&e.Source=="https://aura.local/index.html"&&msg.StartsWith("rust-")){NativeMessage(msg);return;}
+            if(nativeEnabled&&v==view&&e.Source=="https://aura.local/index.html"&&msg.StartsWith("rust-")){NativeMessage(msg);return;}
             Surface surface=surfaces.Values.FirstOrDefault(a=>a.live==v);
-            if(v==view&&rustOptIn&&msg=="video-fallback"){Post(msg);return;}
+            if(v==view&&nativeEnabled&&msg=="video-fallback"){Post(msg);return;}
+            bool preferNative=v==view&&nativeEnabled&&msg.StartsWith("native-apply");
+            if(preferNative)msg=msg.Substring(7);
             if(v==view&&(!test||testingVideo)&&msg.StartsWith("apply-screen ")){
                 int target;
                 if(!int.TryParse(msg.Substring(13),out target))return;
@@ -228,7 +230,7 @@ partial class Aura : Form {
                 if(target<0||target>=Screens.Length||(surfaces.TryGetValue(target,out existing)&&existing.loading)){
                     Post("screen-result "+target+" failed");return;
                 }
-                await Apply(target);return;
+                await Apply(target,preferNative);return;
             }
             if(test){
                 if(msg=="ready"){Setup();if(Environment.GetCommandLineArgs().Contains("--workshop-test"))Post("test-workshop");}
@@ -281,7 +283,14 @@ partial class Aura : Form {
                 if(msg=="preview on"||msg=="preview off"){previewVisible=msg=="preview on";Budget(view,previewSleeping||!previewVisible);}
                 if(msg.StartsWith("performance "))PerformanceSettings(msg);
                 if(msg.StartsWith("update ")&&!check)UpdateCommand(msg);
-                if(msg=="apply")await Apply();
+                if(msg=="apply")await Apply(-1,preferNative);
+                if(msg=="video-settings"){
+                    foreach(var pair in surfaces.ToArray()){
+                        var output=pair.Value;
+                        if(output.nativeVideo&&!output.loading&&!output.desk.IsDisposed)
+                            await OpenSurface(pair.Key,true,output.paused);
+                    }
+                }
                 if(msg=="stop")Remove(selected);
                 if(msg=="toggle"){Surface a;if(surfaces.TryGetValue(selected,out a)){a.paused=!a.paused;Sync(a);Status();}}
                 if(msg=="dock-list")Post("apps "+DockBar.Names());
@@ -295,11 +304,10 @@ partial class Aura : Form {
                 if(msg=="ready"){
                     if(check&&quietStart&&!nativeTest)await c.ExecuteScriptAsync("localStorage.live0=JSON.stringify({name:'Startup test',bg:0,fx:'None',fps:30});localStorage.stopped0='no';localStorage.stopped1='yes'");
                     if(check)TestStartupRegistration();
-                    else if(rustOptIn)DiagnoseStartup();
                     else ConfigureStartup(null);
                     Setup();Post(previewSleeping?"suspend":"wake");
                     Budget(view,previewSleeping||!previewVisible);
-                    if(!check&&!rustOptIn)StartUpdates();
+                    if(!check)StartUpdates();
                     if(manualGame)Post("game on");
                     Post("detected "+detectedGame);
                     if(check){
@@ -378,9 +386,16 @@ partial class Aura : Form {
             Budget(a.Core,!a.Awake);
         }}
     void Toggle(){bool pause=surfaces.Values.Any(a=>!a.paused);foreach(var a in surfaces.Values){a.paused=pause;Sync(a);}Status();}
+    void DisposeSurface(int id){
+        Surface a;if(!surfaces.TryGetValue(id,out a))return;
+        surfaces.Remove(id);
+        CloseNative(a);
+        if(a.dock!=null)a.dock.Dispose();
+        a.desk.Dispose();
+    }
     void Remove(int id){
         if(batchTarget==id){batchTarget=-1;Post("screen-result "+id+" failed");}
-        Surface a;if(surfaces.TryGetValue(id,out a)){surfaces.Remove(id);CloseNative(a);if(a.dock!=null)a.dock.Dispose();a.desk.Dispose();}
+        DisposeSurface(id);
         if(tray!=null)tray.Visible=quietStart||surfaces.Count>0;
         Status();
     }
@@ -481,17 +496,25 @@ partial class Aura : Form {
         Post("screen-result "+batchTarget+" ok");
         batchTarget=-1;
     }
-    async System.Threading.Tasks.Task Apply(int target=-1){
-        int id=target<0?selected:target;
-        if(target>=0)batchTarget=id;
+    System.Threading.Tasks.Task Apply(int target=-1,bool native=false){
+        if(target>=0)batchTarget=target;
+        return OpenSurface(target<0?selected:target,native,false);
+    }
+    async System.Threading.Tasks.Task OpenSurface(int id,bool native,bool paused){
+        string fallback=null;
         Surface a;
         if(surfaces.TryGetValue(id,out a)){
             if(a.loading)return;
-            if(a.nativeVideo){
-                try{await LoadNative(id,a);}catch(Exception e){if(!a.desk.IsDisposed){Remove(id);Fail(e.Message);}}
+            if(native&&a.nativeVideo){
+                try{await LoadNative(id,a,paused);}catch(Exception e){fallback=e.Message;}
+                if(fallback!=null)await UseBrowser(id,a,fallback);
                 return;
             }
-            a.loading=true;a.paused=false;a.Core.PostWebMessageAsString("reload");return;
+            if(!native&&a.live!=null){
+                a.loading=true;a.paused=paused;a.Core.PostWebMessageAsString("reload");return;
+            }
+            // A renderer switch is not a stop. Keep pending and batch state intact.
+            DisposeSurface(id);
         }
         try{
             IntPtr prog=FindWindow("Progman",null),result;
@@ -509,8 +532,8 @@ partial class Aura : Form {
             if(parent==zero)throw new Exception("No compatible wallpaper layer was found. Try restarting Explorer.");
             var desk=new DesktopWindow{FormBorderStyle=FormBorderStyle.None,ShowInTaskbar=false,StartPosition=FormStartPosition.Manual,Location=new Point(-10000,0),BackColor=BackColor};
             desk.Show(); if(!quietStart)Activate(); IntPtr h=desk.Handle;
-            var live=rustOptIn?null:new WebView2();
-            a=new Surface{desk=desk,live=live,bounds=Screens[id].Bounds,loading=true};
+            var live=native?null:new WebView2();
+            a=new Surface{desk=desk,live=live,paused=paused,bounds=Screens[id].Bounds,loading=true};
             surfaces.Add(id,a);
             if(live!=null){desk.Controls.Add(live);await Init(live,null);}
             if(desk.IsDisposed)return;
@@ -522,10 +545,10 @@ partial class Aura : Form {
             Rectangle b=a.bounds;Point pt=b.Location;ScreenToClient(parent,ref pt);
             
             if(!SetWindowPos(h,raised?icons:zero,test||check?-20000:pt.X,pt.Y,b.Width,b.Height,0x10|0x20|0x40))throw new Exception("Unable to position the wallpaper.");
-            if(rustOptIn){
+            if(native){
                 if(Rust.aura_attach(h,b.Width,b.Height)!=1)throw new Exception("Native display setup failed.");
                 a.output=h;
-                await LoadNative(id,a);
+                await LoadNative(id,a,paused);
                 return;
             }
             string uri="https://aura.local/index.html?wall#"+id;
@@ -535,12 +558,17 @@ partial class Aura : Form {
                 a.opening=false;a.Core.Navigate(uri);
             }
             if(desk!=null && !test){tray.Visible=true;timer.Start();}
-        }catch(Exception e){if(a!=null&&a.desk.IsDisposed)return;Remove(id);Fail(test?e.ToString():e.Message);}
+        }catch(Exception e){
+            if(a!=null&&a.desk.IsDisposed)return;
+            if(native&&a!=null)fallback=e.Message;
+            else{Remove(id);Fail(test||check?e.ToString():e.Message);}
+        }
+        if(fallback!=null)await UseBrowser(id,a,fallback);
     }
     [STAThread]static void Main(string[] args){
         if(args.Length==1&&args[0]=="--dock-probe"){Environment.ExitCode=23;return;}
         test=args.Length>0&&args[0]=="--test";check=args.Contains("--check");if(check)Directory.CreateDirectory(testPath);
-        if(!test&&!check&&!rustOptIn&&!args.Contains("--updated")&&!args.Contains("--skip-update")&&LaunchNewer(args.Contains("--startup")))return;
+        if(!test&&!check&&!args.Contains("--updated")&&!args.Contains("--skip-update")&&LaunchNewer(args.Contains("--startup")))return;
         if(test){Directory.CreateDirectory(testPath);File.WriteAllText(Path.Combine(testPath,"error.txt"),"");File.WriteAllText(Path.Combine(testPath,"pass.txt"),"");}bool first;
         using(var guard=new System.Threading.Mutex(true,(test||check)?"AuraWallpaperTest":"AuraWallpaperApp",out first)){
             if(!first){if(test||check||args.Contains("--startup"))return;MessageBox.Show("Aura is already running. Check the system tray.");return;}

@@ -112,7 +112,7 @@ function stop(p){
  p.role='paused'
 }
 function broadcast(p){
- if(p.ticket||p.role!=='source'||!p.peers.size)return
+ if(p.ticket||p.role!=='source'||!p.peers?.size)return
  const tick=()=>{
  p.ticket=0
  if(p.role!=='source')return

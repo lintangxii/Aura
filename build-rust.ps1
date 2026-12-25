@@ -1,4 +1,4 @@
-# Build the opt-in Windows renderer alongside the normal Aura executable.
+# Build the default Windows renderer alongside the normal Aura executable.
 [CmdletBinding()]
 param([switch]$Test)
 $ErrorActionPreference = 'Stop'
@@ -12,7 +12,7 @@ try {
     cargo build @arguments
     if ($LASTEXITCODE) { throw 'Rust build failed.' }
     Copy-Item -LiteralPath "$target\release\aura_video.dll" -Destination . -Force
-    .\build.cmd
+    .\build.cmd --host-only
     if ($LASTEXITCODE) { throw 'Aura build failed.' }
     if ($Test) {
         cargo test @arguments
@@ -23,7 +23,7 @@ try {
             $env:TEMP=Join-Path $oldTemp ('AuraNative-'+[guid]::NewGuid())
             New-Item -Type Directory $env:TEMP | Out-Null
             $env:TMP=$env:TEMP
-            $p=Start-Process .\Aura.exe -ArgumentList '--check --startup --rust-video --native-test' -WindowStyle Hidden -PassThru
+            $p=Start-Process .\Aura.exe -ArgumentList '--check --startup --native-test' -WindowStyle Hidden -PassThru
             if (!$p.WaitForExit(90000)) { Stop-Process -InputObject $p;throw 'Native test timed out.' }
             $log="$env:TEMP\AuraTestView\native.log"
             if ($p.ExitCode -or !(Test-Path $log) -or !(Select-String -Quiet '^PASS native widgets' $log)) {

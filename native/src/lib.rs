@@ -136,6 +136,7 @@ struct Stream {
     position: f64,
 }
 struct Renderer {
+    failed_output: usize,
     streams: BTreeMap<String, Stream>,
     outputs: BTreeMap<usize, Output>,
     manager: IMFDXGIDeviceManager,
@@ -169,6 +170,7 @@ impl Renderer {
         let manager = manager.ok_or_else(|| Error::from(E_FAIL))?;
         manager.ResetDevice(&device, token)?;
         Ok(Self {
+            failed_output: 0,
             device,
             composition,
             factory,
@@ -219,6 +221,12 @@ impl Renderer {
     unsafe fn tick(&mut self) -> Result<()> {
         for (url, stream) in &mut self.streams {
             let active = |o: &Output| o.awake && o.source.as_ref() == Some(url);
+            // Record the source before any fallible decoder or presentation calls.
+            self.failed_output = self
+                .outputs
+                .iter()
+                .find(|(_, output)| output.source.as_ref() == Some(url))
+                .map_or(0, |(id, _)| *id);
             let playing = self.outputs.values().any(active);
             if playing && stream.movie.is_none() {
                 let mut movie = Movie::open(&self.manager, &BSTR::from(url.as_str()))?;
@@ -383,6 +391,15 @@ pub extern "C" fn aura_trim() -> i32 {
         }
         Ok(())
     })
+}
+#[no_mangle]
+pub extern "C" fn aura_failed_output() -> usize {
+    let mut id = 0;
+    with_renderer(|r| {
+        id = r.failed_output;
+        Ok(())
+    });
+    id
 }
 #[no_mangle]
 pub extern "C" fn aura_tick() -> i32 {

@@ -56,10 +56,9 @@ function nativeCompatible(scene){
  !s.reactive&&!s.dayNight&&!s.blur&&!s.hue&&s.bright===100&&s.saturation===100&&
  s.fx==='None'&&!s.keys?.length
 }
-function rejectNative(scene){
- if(!window.auraNative||nativeCompatible(scene))return false
- toast('Use a muted cover video at normal speed without effects, or launch Aura without --rust-video.')
- return true
+function useNative(scene,id,all=false){
+ // Applying to all displays stops their playlists once the batch succeeds.
+ return window.auraNative&&(all||localStorage['rotate'+id]!=='yes')&&nativeCompatible(scene)
 }
 if(!wall&&window.auraNative){
  const {source}=await import('./video.js')
@@ -346,7 +345,6 @@ function content(){
 }
 let allScreens=false,batch=null
 function applyEverywhere(){
- if(rejectNative(state))return
  if(!ready)return toast('Load a valid scene first.')
  if(batch||status==='loading'||bootSelect||queue.length)return toast('Please wait for the current wallpaper.')
  batch={scene:JSON.stringify(state),index:0,count:displays.length,failed:[]}
@@ -366,7 +364,7 @@ function applyNextScreen(){
  try{localStorage['pending'+index]=scene}
  catch{finishScreen(index,false);return}
  toast('Applying wallpaper to display '+(index+1)+' of '+count+'…')
- send('apply-screen '+index)
+ send((useNative(JSON.parse(scene),index,true)?'native-':'')+'apply-screen '+index)
 }
 function finishScreen(i,ok){
  if(!batch||batch.index!==i)return
@@ -385,12 +383,8 @@ function finishScreen(i,ok){
  applyNextScreen()
 }
 async function applyScene(a){
- if(rejectNative(a)){
- if(queue.length){monitor=queue.shift();bootSelect=true;send('select '+monitor)}
- return
- }
  if(status==='loading')return toast('Applying…')
- status='loading';localStorage['pending'+monitor]=JSON.stringify(a);send('apply')
+ status='loading';localStorage['pending'+monitor]=JSON.stringify(a);send(useNative(a,monitor)?'native-apply':'apply')
  toast('Applying to '+liveLabel()+'…')
 }
 
@@ -724,7 +718,7 @@ main.oninput=e=>{
  if(a.id==='appearance'){localStorage.theme=a.value;return theme()}
  if(a.id==='match'){localStorage.match=a.checked?'yes':'no';return theme()}
  if(a.id==='accent'){localStorage.accent=a.value;return theme()}
- if(['video30','videoScale','videoShare'].includes(a.id)){localStorage[a.id]=a.checked?'on':'off';return}
+ if(['video30','videoScale','videoShare'].includes(a.id)){localStorage[a.id]=a.checked?'on':'off';if(window.auraNative)send('video-settings');return}
  if(['smartIdle','saveMemory','hideDock'].includes(a.id)){localStorage[a.id]=a.checked?'on':'off';sendPerformance();return}
  if(a.id==='automatic'){automatic=a.checked;return send('update '+(automatic?'on':'off'))}
  if(a.id==='gaming')return send(a.checked?'game on':'game off')
@@ -889,11 +883,13 @@ else{
  if(window.auraNativeFixture){
  const {testMovie}=await import('./test-video.mjs')
  await E.asset('native-fixture',testMovie())
+ window.testApplyNative=speed=>applyScene({...savedFor(),speed})
  localStorage.videoShare='on'
  for(const i of [0,1]){
  localStorage['live'+i]=JSON.stringify({...preset('Native test',3),video:true,bg:'native-fixture',
  widgets:[{type:'Calendar',x:30,y:30,size:100,opacity:100}]})
  localStorage['stopped'+i]='no'
+ localStorage['rotate'+i]='no'
  delete localStorage['pending'+i]
  }
  }

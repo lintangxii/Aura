@@ -16,16 +16,49 @@ partial class Aura {
         [DllImport(Dll,CharSet=CharSet.Unicode,ExactSpelling=true)] internal static extern int aura_widget(IntPtr hwnd,UIntPtr slot,int kind,float x,float y,float size,float opacity,uint color,string text,float value);
         [DllImport(Dll,CharSet=CharSet.Unicode,ExactSpelling=true)] internal static extern int aura_bind(IntPtr hwnd,string uri);
         [DllImport(Dll)] internal static extern int aura_tick();
+        [DllImport(Dll)] internal static extern IntPtr aura_failed_output();
         [DllImport(Dll)] internal static extern int aura_trim();
         [DllImport(Dll)] internal static extern int aura_awake(IntPtr hwnd,int awake);
         [DllImport(Dll)] internal static extern ulong aura_frames(IntPtr hwnd);
         [DllImport(Dll)] internal static extern void aura_release(IntPtr hwnd,int detach);
     }
     readonly Timer videoTimer=new Timer{Interval=12};
-    static readonly bool rustOptIn=Environment.GetCommandLineArgs().Contains("--rust-video");
-    readonly bool nativeTest=check&&rustOptIn&&Environment.GetCommandLineArgs().Contains("--native-test");
+    static bool NativeAvailable(){
+        if(test||Environment.GetCommandLineArgs().Contains("--legacy")||
+           !File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"aura_video.dll")))return false;
+        // Probe the recovery API before the editor chooses any native displays.
+        try{Rust.aura_failed_output();return true;}
+        catch(DllNotFoundException){return false;}
+        catch(BadImageFormatException){return false;}
+        catch(EntryPointNotFoundException){return false;}
+    }
+    readonly bool nativeEnabled=NativeAvailable();
+    readonly bool nativeTest=check&&Environment.GetCommandLineArgs().Any(a=>a=="--native-test"||a=="--fallback-test");
+    async Task WaitRenderer(int id,bool native){
+        for(int n=0;n<150;n++){
+            Surface a;
+            if(surfaces.TryGetValue(id,out a)&&!a.loading&&a.nativeVideo==native){
+                if(native&&Rust.aura_frames(a.output)>3)return;
+                if(!native&&a.live!=null){
+                    // The shared secondary display paints a canvas without its own video clock.
+                    if(await a.Core.ExecuteScriptAsync(@"(()=>{
+                        if(!window.videoProbe)import('./video.js').then(m=>window.videoProbe=m.videoInfo);
+                        const info=window.videoProbe?.();
+                        return info?.role==='mirror'?info.frames>3:document.querySelector('video').currentTime>0;
+                    })()")=="true")return;
+                }
+            }
+            await Task.Delay(100);
+        }
+        throw new InvalidOperationException("Missing playback on display "+id+" native="+native);
+    }
     async Task TestNativePlayback(){
         int count=Math.Min(2,Screens.Length);
+        if(Environment.GetCommandLineArgs().Contains("--fallback-test")){
+            for(int i=0;i<count;i++)await WaitRenderer(i,false);
+            NativeLog("PASS compatibility playback");
+            return;
+        }
         for(int n=0;n<120;n++){
             if(surfaces.Count==count&&surfaces.Values.All(a=>a.nativeVideo&&Rust.aura_frames(a.output)>3))break;
             await Task.Delay(100);
@@ -52,9 +85,27 @@ partial class Aura {
         await Task.Delay(3000);
         for(int i=0;i<count;i++)Require(screens[i].nativeVideo&&Rust.aura_frames(screens[i].output)>before[i],"Resume failed");
         await view.CoreWebView2.ExecuteScriptAsync("localStorage.videoShare='off';localStorage.pending0=JSON.stringify({...JSON.parse(localStorage.live0),widgets: ['Analog','Visualizer','Clock','Music','Notes','Weather','System','Calendar'].map((type,i)=>({type,x:50,y:10+i*10,size:100,opacity:95}))})");
-        await Apply(0);
+        await Apply(0,true);
         await Task.Delay(1200);
         Require(Rust.aura_widget_count(surfaces[0].output)==8&&Rust.aura_frames(surfaces[0].output)>0,"Native widget reload failed");
+        // Use the editor's actual routing path on the last restored screen.
+        int target=selected;
+        var web=view.CoreWebView2;
+        await web.ExecuteScriptAsync("testApplyNative(1.25)");
+        await WaitRenderer(target,false);
+        if(count==2)Require(surfaces[1-target].nativeVideo,"Unsupported scene displaced the other decoder");
+        Require(await surfaces[target].Core.ExecuteScriptAsync("document.querySelector('video').playbackRate")=="1.25","Lost custom speed");
+        await web.ExecuteScriptAsync("testApplyNative(1)");
+        await WaitRenderer(target,true);
+        // Force a real Media Foundation open failure with a missing local file.
+        var broken=surfaces[target];
+        Rust.aura_release(broken.output,0);
+        Marshal.ThrowExceptionForHR(Rust.aura_bind(broken.output,new Uri(broken.moviePath+".missing").AbsoluteUri));
+        await WaitRenderer(target,false);
+        if(count==2)Require(surfaces[1-target].nativeVideo,"Decoder failure displaced another video");
+        await web.ExecuteScriptAsync("testApplyNative(1)");
+        await WaitRenderer(target,true);
+        NativeLog("PASS mixed displays, unsupported speed, decoder failure and native recovery");
         if(count==2){
             Require(surfaces[0].moviePath!=surfaces[1].moviePath,"Independent decoder requested");
             var frames=Rust.aura_frames(surfaces[1].output);
@@ -144,11 +195,11 @@ partial class Aura {
     static async Task WaitNative(Surface a){
         var ready=a.pending.Task;
         if(await Task.WhenAny(ready,Task.Delay(135000))!=ready)throw new TimeoutException("Editor did not supply the video.");
-        if(!await ready)throw new InvalidOperationException("Rust mode needs a muted cover video up to 256 MiB at normal speed without effects. Launch Aura without --rust-video for other scenes.");
+        if(!await ready)throw new InvalidOperationException("Native transfer unavailable");
         a.pending=null;
     }
     readonly System.Threading.SemaphoreSlim transfer=new System.Threading.SemaphoreSlim(1,1);
-    async Task LoadNative(int id,Surface a){
+    async Task LoadNative(int id,Surface a,bool paused=false){
         a.loading=true;
         UnbindNative(a);
         await transfer.WaitAsync();
@@ -180,7 +231,7 @@ partial class Aura {
                 }
             }
             Marshal.ThrowExceptionForHR(Rust.aura_bind(a.output,new Uri(a.moviePath).AbsoluteUri));
-            a.nativeVideo=true;a.paused=false;a.autoPause=s.autoPause;
+            a.nativeVideo=true;a.paused=paused;a.autoPause=s.autoPause;
             a.metrics=s.widgets.Any(w=>w.type=="System");
             a.music=s.widgets.Any(w=>w.type=="Music");
             a.audio=s.widgets.Any(w=>w.type=="Visualizer");
@@ -204,12 +255,22 @@ partial class Aura {
             NativeLog("Trimmed native decoder");
         }
     }
-    void VideoTick(object sender,EventArgs args){
+    async Task UseBrowser(int id,Surface a,string reason){
+        Surface current;
+        if(IsDisposed||a.desk.IsDisposed||!surfaces.TryGetValue(id,out current)||current!=a)return;
+        NativeLog("Falling back on display "+id+": "+reason);
+        DisposeSurface(id);
+        await OpenSurface(id,false,a.paused);
+    }
+    async void VideoTick(object sender,EventArgs args){
         int result=Rust.aura_tick();
         if(result<0){
-            NativeLog("Native playback failed "+result.ToString("X"));
-            foreach(var id in surfaces.Where(pair=>pair.Value.nativeVideo).Select(pair=>pair.Key).ToArray())Remove(id);
-            Fail("Native video playback failed. Restart Aura without --rust-video for compatibility.");
+            videoTimer.Stop();
+            var id=Rust.aura_failed_output();
+            var failed=surfaces.Values.FirstOrDefault(s=>s.output==id);
+            var affected=surfaces.Where(p=>p.Value.nativeVideo&&(failed==null||p.Value.moviePath==failed.moviePath)).ToArray();
+            await Task.WhenAll(affected.Select(p=>UseBrowser(p.Key,p.Value,"decoder "+result.ToString("X"))));
+            if(surfaces.Values.Any(a=>a.nativeVideo&&a.Awake))videoTimer.Start();
         }
         if(!surfaces.Values.Any(a=>a.nativeVideo&&!a.sleeping&&!a.paused))videoTimer.Stop();
     }
