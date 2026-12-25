@@ -177,10 +177,15 @@ No public hosting, arbitrary garment rigging, mesh self-collision, custom
 shader editor or general modeling tools. The desktop host
 depends on Windows Explorer's internal wallpaper layer.
 
+WINDOWS PLAYBACK
+Aura picks Rust for supported muted cover videos and switches to WebView2
+for other scenes or decoder failures. The choice is per display. To force
+the compatibility player for a session, start Aura.exe --legacy.
+
 BUILD AND TEST
 Aura.cs is the native host. ui/app.js, engine.js and motion.js are the UI,
 render loop and model/widget code. Run build.cmd in a writable development
-directory on Windows 11 with the .NET Framework compiler. If Windows blocks
+directory on Windows 11 with the .NET Framework compiler and x64 Rust. If Windows blocks
 compilation under Documents, copy the folder to a temporary build directory.
 Aura.exe --check checks normal startup using a temporary profile.
 Aura.exe --check --startup checks quiet tray launch and display restoration.

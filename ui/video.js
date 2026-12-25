@@ -53,7 +53,7 @@ function convert(file,width,height,limit){
  queue=task.then(()=>{},()=>{})
  return task
 }
-async function source(s,asset,w,h){
+export async function source(s,asset,w,h){
  const original=await asset(s.bg)
  if(!original)throw Error('Scene asset not found.')
  const limit=cap(),scale=on('videoScale')
@@ -112,7 +112,7 @@ function stop(p){
  p.role='paused'
 }
 function broadcast(p){
- if(p.ticket||p.role!=='source'||!p.peers.size)return
+ if(p.ticket||p.role!=='source'||!p.peers?.size)return
  const tick=()=>{
  p.ticket=0
  if(p.role!=='source')return

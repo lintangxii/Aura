@@ -1,4 +1,4 @@
-# Run from a clean checkout with PowerShell 7, Node.js and WebView2.
+# Run from a clean checkout with PowerShell 7, Node.js, x64 Rust and WebView2.
 [CmdletBinding()]
 param([string]$Compiler, [switch]$TestInstall)
 $ErrorActionPreference='Stop'
@@ -27,12 +27,12 @@ try {
     $zip="$work\Aura-$version-Windows.zip"
     $setup="$work\Aura-$version-Setup.exe"
     $payload="$work\payload\Aura"
-    .\build.cmd
+    .\build-rust.ps1
     if($LASTEXITCODE){throw 'Build failed'}
-    git archive --format=zip --prefix=Aura/ --add-file=Aura.exe -o $zip $tree
+    git archive --format=zip --prefix=Aura/ --add-file=Aura.exe --add-file=aura_video.dll -o $zip $tree
     if($LASTEXITCODE){throw 'Archive failed'}
     Expand-Archive $zip "$work\payload"
-    foreach($required in 'Aura.exe','Aura.exe.config','ui\app.js','ui\engine.js','ui\video.js','WebView2Loader.dll'){
+    foreach($required in 'Aura.exe','aura_video.dll','Aura.exe.config','ui\app.js','ui\engine.js','ui\video.js','WebView2Loader.dll'){
         if($required -match '\.(exe|dll)$'){
             if((Get-FileHash "$payload\$required").Hash -ne (Get-FileHash $required).Hash){throw "Package mismatch $required"}
         }elseif(((Get-Content "$payload\$required" -Raw) -replace "\r","") -cne ((Get-Content $required -Raw) -replace "\r","")){
@@ -66,7 +66,7 @@ try {
     }
     node "$payload\workshop\test.mjs"
     if($LASTEXITCODE){throw 'Workshop failed'}
-    foreach($mode in '--check','--check --startup','--test --gaming-test'){
+    foreach($mode in '--check','--check --startup','--check --startup --native-test','--check --startup --legacy --fallback-test','--test --gaming-test'){
         Invoke-ReleaseCheck "$payload\Aura.exe" $mode
         if($mode.StartsWith('--check')){Get-Content "$testTemp\AuraTestView\startup.txt"}
         else{Get-Content "$testTemp\AuraTestView\pass.txt","$testTemp\AuraTestView\performance.txt"}

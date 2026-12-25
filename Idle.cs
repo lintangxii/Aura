@@ -49,15 +49,18 @@ partial class Aura {
     }
     void Budget(WebView2 browser,bool rest){
         if(browser==null||browser.IsDisposed||browser.CoreWebView2==null)return;
+        Budget(browser.CoreWebView2,rest);
+    }
+    void Budget(CoreWebView2 browser,bool rest){
         bool low=saveMemory&&rest;
-        try{browser.CoreWebView2.MemoryUsageTargetLevel=low?CoreWebView2MemoryUsageTargetLevel.Low:CoreWebView2MemoryUsageTargetLevel.Normal;}
+        try{browser.MemoryUsageTargetLevel=low?CoreWebView2MemoryUsageTargetLevel.Low:CoreWebView2MemoryUsageTargetLevel.Normal;}
         catch(NotImplementedException){}catch(COMException){}
-        browser.CoreWebView2.PostWebMessageAsString(low?"trim":"retain");
+        browser.PostWebMessageAsString(low?"trim":"retain");
     }
     void PerformanceSettings(string msg){
         smartIdle=msg.Contains(" idle");saveMemory=msg.Contains(" memory");hideDock=msg.Contains(" hide");
         Budget(view,previewSleeping||!previewVisible);
-        foreach(var a in surfaces.Values)if(!a.loading)Budget(a.live,!a.Awake);
+        foreach(var a in surfaces.Values)if(!a.loading&&a.live!=null)Budget(a.Core,!a.Awake);
         CheckForeground();
     }
 }

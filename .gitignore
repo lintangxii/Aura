@@ -10,3 +10,5 @@ workshop-data/
 Thumbs.db
 
 /build/
+/native/target/
+/aura_video.dll

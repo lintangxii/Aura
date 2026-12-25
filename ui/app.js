@@ -40,8 +40,7 @@ function features(){
  const types=state.widgets.map(a=>a.type)
  send('features '+(state.follow||state.parallax||state.tracking&&/\.vrm$/i.test(state.modelName)?'pointer ':'')+(state.reactive||types.includes('Visualizer')?'audio ':'')+(types.includes('Music')?'music ':'')+(types.includes('System')?'metrics ':'')+(state.autoPause?'':'always'))
 }
-async function weather(){
- let a=state
+async function weather(a=state){
  if(!a.city||!a.widgets.some(w=>w.type==='Weather'))return
  try{
  const geo=await (await fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&name='+encodeURIComponent(a.city))).json()
@@ -51,6 +50,55 @@ async function weather(){
  }catch{a.weatherText='Weather unavailable'}
 }
 setInterval(weather,1800000)
+function nativeCompatible(scene){
+ const s={...defaults,...scene}
+ return s.video&&!s.volume&&s.speed===1&&s.fit==='cover'&&!s.model&&!s.layer&&!s.parallax&&
+ !s.reactive&&!s.dayNight&&!s.blur&&!s.hue&&s.bright===100&&s.saturation===100&&
+ s.fx==='None'&&!s.keys?.length
+}
+function useNative(scene,id,all=false){
+ // Applying to all displays stops their playlists once the batch succeeds.
+ return window.auraNative&&(all||localStorage['rotate'+id]!=='yes')&&nativeCompatible(scene)
+}
+if(!wall&&window.auraNative){
+ const {source}=await import('./video.js')
+ const active=new Map(),transfers=new Map()
+ async function refresh(token,s){
+ await weather(s)
+ if(active.get(token)===s)send('rust-weather '+token+' '+s.weatherText)
+ }
+ setInterval(()=>active.forEach((s,token)=>refresh(token,s)),1800000)
+ window.nativeStop=token=>{active.delete(token);transfers.delete(token)}
+ window.nativePrepare=async(id,token,width,height)=>{
+ try{
+ const s={...defaults,...JSON.parse(localStorage['pending'+id]||localStorage['live'+id]||'null')}
+ if(!nativeCompatible(s))throw Error('Unsupported scene')
+ active.set(token,s)
+ const blob=await source(s,E.asset,width,height)
+ if(active.get(token)!==s)return
+ if(!blob.size||blob.size>268435456)throw Error('Unsupported file size')
+ const key=JSON.stringify([s.bg,blob.size,localStorage.video30,localStorage.videoScale,
+ localStorage.videoShare==='off'?id:null])
+ const {widgets,note,ink,autoPause,clock12,weatherText}=s
+ transfers.set(token,blob)
+ send('rust-scene '+token+' '+JSON.stringify({key,bytes:blob.size,widgets,note,ink,autoPause,clock12,weatherText}))
+ if(widgets.some(w=>w.type==='Weather'))refresh(token,s)
+ }catch{window.nativeStop(token);send('rust-failed '+token)}
+ }
+ window.nativeCopied=token=>transfers.delete(token)
+ bridge.addEventListener('sharedbufferreceived',async event=>{
+ if(!event.additionalData?.startsWith('rust '))return
+ const token=event.additionalData.slice(5),bytes=event.getBuffer()
+ try{
+ const blob=transfers.get(token),target=new Uint8Array(bytes)
+ let offset=0
+ for await(const data of blob.stream()){target.set(data,offset);offset+=data.length}
+ if(offset!==target.length)throw Error()
+ send('rust-ready '+token)
+ }catch{send('rust-failed '+token)}
+ finally{bridge.releaseBuffer(bytes);transfers.delete(token)}
+ })
+}
 function color(k,label){return '<label>'+label+' <input type="color" data-key="'+k+'" value="'+esc(state[k])+'"></label>'}
 function widgetControls(){
  let a=state.widgets[widgetIndex]
@@ -316,7 +364,7 @@ function applyNextScreen(){
  try{localStorage['pending'+index]=scene}
  catch{finishScreen(index,false);return}
  toast('Applying wallpaper to display '+(index+1)+' of '+count+'…')
- send('apply-screen '+index)
+ send((useNative(JSON.parse(scene),index,true)?'native-':'')+'apply-screen '+index)
 }
 function finishScreen(i,ok){
  if(!batch||batch.index!==i)return
@@ -336,7 +384,7 @@ function finishScreen(i,ok){
 }
 async function applyScene(a){
  if(status==='loading')return toast('Applying…')
- status='loading';localStorage['pending'+monitor]=JSON.stringify(a);send('apply')
+ status='loading';localStorage['pending'+monitor]=JSON.stringify(a);send(useNative(a,monitor)?'native-apply':'apply')
  toast('Applying to '+liveLabel()+'…')
 }
 
@@ -670,7 +718,7 @@ main.oninput=e=>{
  if(a.id==='appearance'){localStorage.theme=a.value;return theme()}
  if(a.id==='match'){localStorage.match=a.checked?'yes':'no';return theme()}
  if(a.id==='accent'){localStorage.accent=a.value;return theme()}
- if(['video30','videoScale','videoShare'].includes(a.id)){localStorage[a.id]=a.checked?'on':'off';return}
+ if(['video30','videoScale','videoShare'].includes(a.id)){localStorage[a.id]=a.checked?'on':'off';if(window.auraNative)send('video-settings');return}
  if(['smartIdle','saveMemory','hideDock'].includes(a.id)){localStorage[a.id]=a.checked?'on':'off';sendPerformance();return}
  if(a.id==='automatic'){automatic=a.checked;return send('update '+(automatic?'on':'off'))}
  if(a.id==='gaming')return send(a.checked?'game on':'game off')
@@ -832,6 +880,19 @@ else{
  configureGames()
  // A hidden WebView can defer video.play() until the editor becomes visible.
  if(window.auraQuietStart)suspendScene(true)
+ if(window.auraNativeFixture){
+ const {testMovie}=await import('./test-video.mjs')
+ await E.asset('native-fixture',testMovie())
+ window.testApplyNative=speed=>applyScene({...savedFor(),speed})
+ localStorage.videoShare='on'
+ for(const i of [0,1]){
+ localStorage['live'+i]=JSON.stringify({...preset('Native test',3),video:true,bg:'native-fixture',
+ widgets:[{type:'Calendar',x:30,y:30,size:100,opacity:100}]})
+ localStorage['stopped'+i]='no'
+ localStorage['rotate'+i]='no'
+ delete localStorage['pending'+i]
+ }
+ }
  await navigate('Home',state);send('ready')
 }
 if(test||wall)window.auraFrames=0

@@ -1,5 +1,7 @@
 ﻿# Aura
 
+Windows automatically uses the [Rust renderer](native/README.md) for supported video wallpapers. Each display can independently use the WebView2 player for other scenes or when native playback fails. The editor still uses WebView2. Start with `Aura.exe --legacy` to force compatibility playback.
+
 A Three.js wallpaper studio for Windows and KDE Plasma 6. Customize the built-in animated fox and Pip avatar, bring your own media, or animate a model on a timeline.
 
 ## Windows 0.4.5
@@ -58,7 +60,7 @@ Each display uses a separate local WebEngine profile. The Plasma version support
 
 ## Windows
 
-On Windows 11 x64 with the .NET Framework 4.8 compiler and Edge WebView2 Runtime, run `build.cmd` from a writable checkout. Open `Aura.exe` alongside its DLLs and `ui` folder. Start in **Library → Pip · Night Shift → Customize**.
+On Windows 11 x64 with the .NET Framework 4.8 compiler and Edge WebView2 Runtime, install x64 Rust and run `build.cmd` from a writable checkout. Without Cargo, the build produces the host only. Run `./build-rust.ps1 -Test` to verify native and mixed-display playback. Open `Aura.exe` alongside its DLLs and `ui` folder. Start in **Library → Pip · Night Shift → Customize**.
 
 The [user guide](README.txt) covers controls, privacy, supported formats, limitations and credits. Run `Aura.exe --test` for an isolated rendering and desktop attachment check. The test uses a separate temporary profile.
 
