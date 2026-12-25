@@ -118,6 +118,12 @@ fn crop(w: u32, h: u32, dw: u32, dh: u32) -> MFVideoNormalizedRect {
     }
 }
 
+// Both the output buffer size and the cover crop must match. For the same
+// video, equal viewport aspect ratios imply the same normalized crop.
+fn same_frame(a: RECT, b: RECT, (w, h): (u32, u32), (x, y): (u32, u32)) -> bool {
+    a.right == b.right && a.bottom == b.bottom && w as u64 * y as u64 == h as u64 * x as u64
+}
+
 struct Output {
     _target: IDCompositionTarget,
     video: IDCompositionVisual,
@@ -145,21 +151,67 @@ struct Renderer {
     factory: IDXGIFactory2,
     paint: widgets::Paint,
 }
+unsafe fn video_device(adapter: Option<&IDXGIAdapter>) -> Result<ID3D11Device> {
+    let mut device = None;
+    D3D11CreateDevice(
+        adapter,
+        if adapter.is_some() {
+            D3D_DRIVER_TYPE_UNKNOWN
+        } else {
+            D3D_DRIVER_TYPE_HARDWARE
+        },
+        HMODULE::default(),
+        D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+        None,
+        D3D11_SDK_VERSION,
+        Some(&mut device),
+        None,
+        None,
+    )?;
+    device.ok_or_else(|| Error::from(E_FAIL))
+}
+
+unsafe fn supports_avc(device: &ID3D11Device) -> bool {
+    let Ok(video) = device.cast::<ID3D11VideoDevice>() else {
+        return false;
+    };
+    (0..video.GetVideoDecoderProfileCount()).any(|i| {
+        video
+            .GetVideoDecoderProfile(i)
+            .is_ok_and(|p| p == D3D11_DECODER_PROFILE_H264_VLD_NOFGT)
+    })
+}
+
 impl Renderer {
     unsafe fn create() -> Result<Self> {
-        let mut device = None;
-        D3D11CreateDevice(
-            None,
-            D3D_DRIVER_TYPE_HARDWARE,
-            HMODULE::default(),
-            D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
-            None,
-            D3D11_SDK_VERSION,
-            Some(&mut device),
-            None,
-            None,
-        )?;
-        let device = device.ok_or_else(|| Error::from(E_FAIL))?;
+        // Prefer the Windows default adapter to avoid cross-GPU copies. Aura's
+        // playback copies are H.264. Try another GPU only when acceleration is absent.
+        let default = video_device(None);
+        if !default.as_ref().is_ok_and(|d| supports_avc(d)) {
+            if let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() {
+                let mut index = 0;
+                while let Ok(adapter) = factory.EnumAdapters1(index) {
+                    index += 1;
+                    let Ok(desc) = adapter.GetDesc1() else {
+                        continue;
+                    };
+                    if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
+                        continue;
+                    }
+                    let Ok(device) = video_device(Some(&adapter)) else {
+                        continue;
+                    };
+                    if supports_avc(&device) {
+                        if let Ok(renderer) = Self::on_device(device) {
+                            return Ok(renderer);
+                        }
+                    }
+                }
+            }
+        }
+        Self::on_device(default?)
+    }
+    unsafe fn on_device(device: ID3D11Device) -> Result<Self> {
         let mt: ID3D11Multithread = device.cast()?;
         let _ = mt.SetMultithreadProtected(true);
         let dxgi: IDXGIDevice = device.cast()?;
@@ -258,6 +310,9 @@ impl Renderer {
             if w == 0 || h == 0 {
                 return Err(E_FAIL.into());
             }
+            // Keep the first back buffer available until all matching displays
+            // have copied it. Presenting it early can rotate the swap chain.
+            let mut converted: Option<(ID3D11Texture2D, RECT, (u32, u32))> = None;
             for o in self.outputs.values_mut().filter(|o| active(o)) {
                 if o.chain.is_none() {
                     let (dw, dh) = o.extent;
@@ -299,10 +354,24 @@ impl Renderer {
                 }
                 let chain = o.chain.as_ref().ok_or_else(|| Error::from(E_FAIL))?;
                 let texture: ID3D11Texture2D = chain.GetBuffer(0)?;
+                if let Some((first, rect, extent)) = converted.as_ref() {
+                    if same_frame(*rect, o.size, *extent, o.extent) {
+                        self.device
+                            .GetImmediateContext()?
+                            .CopyResource(&texture, first);
+                        continue;
+                    }
+                }
                 let source = crop(w, h, o.extent.0, o.extent.1);
                 movie
                     .engine
                     .TransferVideoFrame(&texture, Some(&source), &o.size, None)?;
+                if converted.is_none() {
+                    converted = Some((texture, o.size, o.extent));
+                }
+            }
+            for o in self.outputs.values_mut().filter(|o| active(o)) {
+                let chain = o.chain.as_ref().ok_or_else(|| Error::from(E_FAIL))?;
                 chain.Present(0, DXGI_PRESENT(0)).ok()?;
                 o.frames += 1;
             }
@@ -389,6 +458,11 @@ pub extern "C" fn aura_trim() -> i32 {
                 stream.position = movie.engine.GetCurrentTime();
             }
         }
+        if r.outputs.values().all(|o| !o.awake) {
+            if let Ok(dxgi) = r.device.cast::<IDXGIDevice3>() {
+                dxgi.Trim();
+            }
+        }
         Ok(())
     })
 }
@@ -442,6 +516,22 @@ pub extern "C" fn aura_release(id: usize, detach: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn share_only_identical_video_frames() {
+        let buffer = RECT {
+            right: 1920,
+            bottom: 1080,
+            ..Default::default()
+        };
+        let smaller = RECT {
+            right: 1280,
+            bottom: 720,
+            ..Default::default()
+        };
+        assert!(same_frame(buffer, buffer, (1920, 1080), (2560, 1440)));
+        assert!(!same_frame(buffer, buffer, (1920, 1080), (1080, 1920)));
+        assert!(!same_frame(buffer, smaller, (1920, 1080), (1280, 720)));
+    }
     #[test]
     fn cover() {
         let c = crop(1920, 1080, 2560, 1440);

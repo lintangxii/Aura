@@ -12,13 +12,56 @@ use windows::{
 pub(super) struct Paint {
     d2d: ID2D1Factory,
     write: IDWriteFactory,
+    layouts: std::collections::VecDeque<Label>,
+}
+struct Label {
+    text: Vec<u16>,
+    bounds: (f32, f32),
+    layout: IDWriteTextLayout,
+    metrics: DWRITE_TEXT_METRICS,
 }
 impl Paint {
     pub unsafe fn new() -> Result<Self> {
         Ok(Self {
             d2d: D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?,
             write: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?,
+            layouts: Default::default(),
         })
+    }
+    // Share line breaking and glyph shaping, then rasterize at each output's
+    // native size. Equal aspect ratios have equal bounds in font-relative units.
+    unsafe fn label(&mut self, text: &[u16], bounds: (f32, f32)) -> Result<&Label> {
+        if let Some(index) = self
+            .layouts
+            .iter()
+            .position(|l| l.bounds == bounds && l.text == text)
+        {
+            return Ok(&self.layouts[index]);
+        }
+        let format = self.write.CreateTextFormat(
+            w!("Segoe UI"),
+            None,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            32.,
+            w!(""),
+        )?;
+        let layout = self
+            .write
+            .CreateTextLayout(text, &format, bounds.0, bounds.1)?;
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        layout.GetMetrics(&mut metrics)?;
+        if self.layouts.len() >= 16 {
+            self.layouts.pop_front();
+        }
+        self.layouts.push_back(Label {
+            text: text.to_vec(),
+            bounds,
+            layout,
+            metrics,
+        });
+        Ok(self.layouts.back().unwrap())
     }
 }
 pub(super) struct Badge {
@@ -79,30 +122,21 @@ pub unsafe extern "C" fn aura_widget(
         let (dw, dh) = (o.extent.0 as f32, o.extent.1 as f32);
         let em = (dh * size / 4100.).clamp(6., 256.) * if kind == 1 { 1.45 } else { 1. };
         let opacity = (alpha / 100.).clamp(0., 1.);
+        let scale = em / 32.;
         let mut layout = None;
         let (width, height) = match kind {
             2 => (5. * em, 5. * em),
             3 => (10. * em, 3.5 * em),
             _ => {
-                let format = r.paint.write.CreateTextFormat(
-                    w!("Segoe UI"),
-                    None,
-                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    DWRITE_FONT_STYLE_NORMAL,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    em,
-                    w!(""),
-                )?;
-                let label = r.paint.write.CreateTextLayout(
-                    PCWSTR(text).as_wide(),
-                    &format,
-                    dw * 0.74,
-                    dh,
-                )?;
-                let mut m = DWRITE_TEXT_METRICS::default();
-                label.GetMetrics(&mut m)?;
-                layout = Some(label);
-                (m.width + 1.7 * em, m.height + 1.08 * em)
+                let units = |pixels: f32| (pixels / scale * 64.).round() / 64.;
+                let label = r
+                    .paint
+                    .label(PCWSTR(text).as_wide(), (units(dw * 0.74), units(dh)))?;
+                layout = Some(label.layout.clone());
+                (
+                    label.metrics.width * scale + 1.7 * em,
+                    label.metrics.height * scale + 1.08 * em,
+                )
             }
         };
         let extent = (width.ceil() as u32, height.ceil() as u32);
@@ -179,8 +213,16 @@ pub unsafe extern "C" fn aura_widget(
             target.DrawRoundedRectangle(&shape, &border, 1., None);
             if let Some(label) = layout {
                 target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+                target.SetTransform(&windows::Foundation::Numerics::Matrix3x2 {
+                    M11: scale,
+                    M22: scale,
+                    M12: 0.,
+                    M21: 0.,
+                    M31: l + 0.85 * em,
+                    M32: t + 0.54 * em,
+                });
                 target.DrawTextLayout(
-                    point(0.85 * em, 0.54 * em),
+                    D2D_POINT_2F::default(),
                     &label,
                     &fg,
                     D2D1_DRAW_TEXT_OPTIONS_CLIP,
@@ -319,6 +361,13 @@ fn native_widget_pixels() -> Result<()> {
         )?;
         let id = window.0 as usize;
         assert_eq!(aura_attach(id, 1920, 1080), 1);
+        for _ in 0..2 {
+            assert_eq!(
+                aura_widget(id, 0, 0, 50., 50., 100., 100., 0xffffff, w!("Shared").0, 1.),
+                0
+            );
+        }
+        RENDERER.with(|r| assert_eq!(r.borrow().as_ref().unwrap().paint.layouts.len(), 1));
         for (kind, label) in [
             (0, w!("Calendar")),
             (0, w!("New calendar text")),

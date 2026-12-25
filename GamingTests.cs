@@ -36,6 +36,7 @@ partial class Aura {
                 string state=await s.live.CoreWebView2.ExecuteScriptAsync(@"(()=>{
                     const info=window.videoProbe?.(), v=document.querySelector('video');
                     if(info?.role==='paused'&&!v.hasAttribute('src'))return 3;
+                    if(!(window.auraFrameCount?.()>0))return 0;
                     if(info?.role==='mirror'&&info.frames>0&&!v.hasAttribute('src'))return 2;
                     return info?.role==='source'&&!v.paused&&v.videoWidth===96?1:0;
                 })()");
@@ -137,7 +138,7 @@ partial class Aura {
     }
     Dictionary<int,double> Cpu(){
         var result=new Dictionary<int,double>();
-        foreach(int id in env.GetProcessInfos().Select(i=>i.ProcessId).Concat(new[]{Process.GetCurrentProcess().Id}).Distinct()){
+        foreach(int id in (env==null?Enumerable.Empty<int>():env.GetProcessInfos().Select(i=>i.ProcessId)).Concat(new[]{Process.GetCurrentProcess().Id}).Distinct()){
             try{using(var p=Process.GetProcessById(id))result[id]=p.TotalProcessorTime.TotalMilliseconds;}
             catch(ArgumentException){}
         }
@@ -209,6 +210,8 @@ partial class Aura {
     async Task Benchmark(){
         await TestUpdates();
         GameDetector.TestTracking();
+        widgetDelay=0;
+        Require(WidgetSampleDue(true)&&!WidgetSampleDue(true)&&!WidgetSampleDue(true)&&WidgetSampleDue(true)&&WidgetSampleDue(false),"Adaptive widget cadence");
         gpuTicksToSkip=0;
         Require(GpuSampleDue(true)&&!GpuSampleDue(true)&&!GpuSampleDue(true)&&GpuSampleDue(true),"Gaming GPU sample interval");
         Require(GpuSampleDue(false)&&GpuSampleDue(false),"Immediate GPU sampling on resume");
@@ -255,6 +258,16 @@ partial class Aura {
         Require(!surfaces[0].sleeping,"Scene override ignored");
         SetDetectedGame("First");
         Require(surfaces.Values.All(a=>a.sleeping),"Game did not suspend every display");
+        GameProfiles("{\"first\":\"play\"}");
+        Require(surfaces.Values.All(a=>a.Awake),"Play profile failed to override fullscreen");
+        SetManualGame(true);
+        Require(surfaces.Values.All(a=>!a.Awake&&a.WidgetsAwake),"Manual override failed");
+        SetManualGame(false);
+        GameProfiles("{\"First\":\"freeze\"}");
+        Require(surfaces.Values.All(a=>!a.Awake&&!a.WidgetsAwake),"Frozen profile updated widgets");
+        GameProfiles("{\"First\":\"live\"}");
+        Require(GameMode=="live"&&surfaces.Values.All(a=>!a.Awake&&a.WidgetsAwake),"Live profile failed");
+        GameProfiles("{}");
         simulatedGame=null;SetDetectedGame("Second");
         Require(previewSleeping&&surfaces.Values.All(a=>a.sleeping),"Resumed between games");
         SetManualGame(true);SetDetectedGame("");

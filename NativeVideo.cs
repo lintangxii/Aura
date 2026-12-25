@@ -190,24 +190,39 @@ partial class Aura {
     }
     // Weather belongs to the wallpaper even after the editor's browser exits.
     static readonly System.Net.Http.HttpClient forecasts=new System.Net.Http.HttpClient{Timeout=TimeSpan.FromSeconds(15)};
+    class LocationResult {public City[] results {get;set;}}
+    class City {public string name {get;set;}public double latitude {get;set;}public double longitude {get;set;}}
+    class Forecast {public Reading current {get;set;}}
+    class Reading {public double temperature_2m {get;set;}}
+    readonly System.Collections.Generic.Dictionary<string,Task<string>> weatherRequests=
+        new System.Collections.Generic.Dictionary<string,Task<string>>(StringComparer.OrdinalIgnoreCase);
+    static async Task<string> WeatherLabel(string name){
+        var json=new System.Web.Script.Serialization.JavaScriptSerializer();
+        var geo=json.Deserialize<LocationResult>(await forecasts.GetStringAsync(
+            "https://geocoding-api.open-meteo.com/v1/search?count=1&name="+Uri.EscapeDataString(name)));
+        var city=geo.results[0];
+        string url=string.Format(System.Globalization.CultureInfo.InvariantCulture,
+            "https://api.open-meteo.com/v1/forecast?current=temperature_2m&latitude={0}&longitude={1}",
+            city.latitude,city.longitude);
+        var report=json.Deserialize<Forecast>(await forecasts.GetStringAsync(url));
+        return city.name+"   "+Math.Round(report.current.temperature_2m)+"°C · Open-Meteo";
+    }
     async void RefreshWeather(Surface a){
         var scene=a.scene;
         if(scene==null||scene.weatherDue>DateTime.UtcNow||string.IsNullOrWhiteSpace(scene.city)||
            !scene.widgets.Any(w=>w.type=="Weather"))return;
         scene.weatherDue=DateTime.UtcNow.AddMinutes(30);
+        var name=scene.city.Trim();
+        Task<string> request;
+        if(!weatherRequests.TryGetValue(name,out request))weatherRequests[name]=request=WeatherLabel(name);
         try{
-            var json=new System.Web.Script.Serialization.JavaScriptSerializer();
-            dynamic geo=json.DeserializeObject(await forecasts.GetStringAsync(
-                "https://geocoding-api.open-meteo.com/v1/search?count=1&name="+Uri.EscapeDataString(scene.city)));
-            var city=geo["results"][0];
-            string url=string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                "https://api.open-meteo.com/v1/forecast?current=temperature_2m&latitude={0}&longitude={1}",
-                city["latitude"],city["longitude"]);
-            dynamic report=json.DeserializeObject(await forecasts.GetStringAsync(url));
-            scene.weatherText=city["name"]+"   "+Math.Round((double)report["current"]["temperature_2m"])+"°C · Open-Meteo";
+            scene.weatherText=await request;
         }catch(Exception){
             // Keep the last good reading if the weather service is offline.
             scene.weatherDue=DateTime.UtcNow.AddMinutes(5);
+        }finally{
+            Task<string> pending;
+            if(weatherRequests.TryGetValue(name,out pending)&&pending==request)weatherRequests.Remove(name);
         }
         if(!exiting&&a.WidgetsAwake&&a.scene==scene)DrawWidgets(a,0,false);
     }
@@ -286,6 +301,9 @@ partial class Aura {
         await Task.Delay(2500);
         if(!IsDisposed&&generation==pauseGeneration&&saveMemory&&surfaces.Values.Any(s=>s.nativeVideo)){
             Rust.aura_trim();
+            // Release the editor's temporary scene buffers once all decoders are idle.
+            if(env==null&&surfaces.Values.All(s=>!s.Awake))
+                GC.Collect(GC.MaxGeneration,GCCollectionMode.Forced,false);
             NativeLog("Trimmed native decoder");
         }
     }

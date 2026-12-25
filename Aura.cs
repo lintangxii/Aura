@@ -89,7 +89,7 @@ partial class Aura : Form {
     bool PreviewAwake {get{return !previewSleeping&&previewVisible;}}
     ToolStripMenuItem gameSwitch;
     string gpu="-";
-    System.Diagnostics.InstanceDataCollection previous;
+    Dictionary<string,System.Diagnostics.CounterSample> previous;
     int gpuTicksToSkip;
     bool GpuSampleDue(bool gaming){
         // Reading every Windows GPU engine is expensive. Average three meter
@@ -104,18 +104,27 @@ partial class Aura : Form {
     void SampleGpu(){
         try{
             var sample=new System.Diagnostics.PerformanceCounterCategory("GPU Engine").ReadCategory()["Utilization Percentage"];
-            if(previous!=null){
-                float usage=0;
-                foreach(string name in sample.Keys){
-                    if(!Is3DEngine(name)||!previous.Contains(name))continue;
-                    usage+=System.Diagnostics.CounterSample.Calculate(previous[name].Sample,sample[name].Sample);
-                }
-                gpu=Math.Max(0,Math.Min(100,(int)usage)).ToString();
+            var next=new Dictionary<string,System.Diagnostics.CounterSample>();
+            float usage=0;
+            foreach(string name in sample.Keys){
+                if(!Is3DEngine(name))continue;
+                var value=sample[name].Sample;
+                next[name]=value;
+                System.Diagnostics.CounterSample old;
+                if(previous!=null&&previous.TryGetValue(name,out old))usage+=System.Diagnostics.CounterSample.Calculate(old,value);
             }
-            previous=sample;
+            if(previous!=null)gpu=Math.Max(0,Math.Min(100,(int)usage)).ToString();
+            previous=next;
         }catch{gpu="-";}
     }
+    int widgetDelay;
+    bool WidgetSampleDue(bool adaptive){
+        if(adaptive&&widgetDelay>0){widgetDelay--;return false;}
+        widgetDelay=adaptive?2:0;
+        return true;
+    }
     async void Stats(object sender,EventArgs args){
+        if(!WidgetSampleDue(GameMode=="adaptive"))return;
         foreach(var screen in surfaces.Values){
             if(!screen.WidgetsAwake)continue;
             if(screen.nativeVideo)RefreshWeather(screen);
@@ -129,15 +138,16 @@ partial class Aura : Form {
         long total=k+u;
         long cpu=100-100*(i-idle0)/Math.Max(1,total-total0);idle0=i;total0=total;
         ulong[] mem=new ulong[8];mem[0]=64;GlobalMemoryStatusEx(mem);
-        if(!gpuBusy&&stats&&GpuSampleDue(manualGame||detectedGame!="")){
+        if(!gpuBusy&&stats&&GpuSampleDue(GameMode=="live")){
             gpuBusy=true;
             await System.Threading.Tasks.Task.Run((Action)SampleGpu);gpuBusy=false;if(IsDisposed)return;
         }
         var info="stats "+Math.Max(0,Math.Min(100,cpu))+" "+(mem[0]>>32)+" "+gpu+" "+title;
         if(PreviewAwake&&(previewMetrics||previewMusic))Post(info);
+        string system="CPU  "+Math.Max(0,Math.Min(100,cpu))+"%  "+(gpu=="-"?"":"GPU  "+gpu+"%  ")+"RAM  "+(mem[0]>>32)+"%";
         foreach(var a in surfaces.Values)if(a.WidgetsAwake&&(a.metrics||a.music)){
             if(a.nativeVideo){
-                a.scene.system="CPU  "+Math.Max(0,Math.Min(100,cpu))+"%  "+(gpu=="-"?"":"GPU  "+gpu+"%  ")+"RAM  "+(mem[0]>>32)+"%";
+                a.scene.system=system;
                 DrawWidgets(a,0,false);
             }else a.Core.PostWebMessageAsString(info);
         }
@@ -247,6 +257,8 @@ partial class Aura : Form {
                 }
                 await Apply(target,preferNative);return;
             }
+            if(v==view&&msg=="dashboard"){await Dashboard();return;}
+            if(v==view&&msg.StartsWith("profiles ")){GameProfiles(msg.Substring(9));return;}
             if(test){
                 if(msg=="ready"){Setup();if(Environment.GetCommandLineArgs().Contains("--workshop-test"))Post("test-workshop");}
                 if(msg=="classicShot"||msg=="studioShot"||msg=="matchShot"||msg=="inkShot"||msg=="homeShot"||msg=="libraryShot"||msg=="avatarShot"||msg=="widgetsShot"){
@@ -399,6 +411,69 @@ partial class Aura : Form {
         a.dockX=x;a.dockY=y;
         if(x>=0&&x<=100&&y>=0&&y<=100)a.dock=new DockBar(a.bounds,x,y);
     }
+    bool dashboardBusy;
+    long dashboardTime;
+    Dictionary<int,double> dashboardCpu;
+    Dictionary<string,System.Diagnostics.CounterSample> dashboardGpu;
+    readonly Dictionary<int,Tuple<Surface,ulong>> dashboardFrames=new Dictionary<int,Tuple<Surface,ulong>>();
+    void ResetDashboard(){
+        dashboardTime=0;dashboardCpu=null;dashboardGpu=null;dashboardFrames.Clear();
+    }
+    async System.Threading.Tasks.Task Dashboard(){
+        if(dashboardBusy||editorHidden||WindowState==FormWindowState.Minimized)return;
+        var editor=view;
+        dashboardBusy=true;
+        try{
+            var now=System.Diagnostics.Stopwatch.GetTimestamp();
+            double seconds=(now-dashboardTime)/(double)System.Diagnostics.Stopwatch.Frequency;
+            if(dashboardTime!=0&&seconds<1)return;
+            if(seconds>5)ResetDashboard();
+            var processes=Cpu();
+            long memory=0;
+            foreach(int id in processes.Keys){
+                try{using(var p=System.Diagnostics.Process.GetProcessById(id))memory+=p.PrivateMemorySize64;}
+                catch(ArgumentException){}catch(InvalidOperationException){}
+            }
+            double? cpu=null;
+            if(dashboardCpu!=null)cpu=processes.Where(p=>dashboardCpu.ContainsKey(p.Key)).Sum(p=>p.Value-dashboardCpu[p.Key])/(seconds*10*Environment.ProcessorCount);
+            var gpu=await System.Threading.Tasks.Task.Run(()=>GpuCounters());
+            if(editor!=view||editorHidden||IsDisposed)return;
+            var next=new Dictionary<string,System.Diagnostics.CounterSample>();
+            double? graphics=null,decode=null;
+            if(gpu!=null)foreach(string name in gpu.Keys){
+                bool graphicsEngine=Is3DEngine(name);
+                if(!graphicsEngine&&!name.EndsWith("engtype_VideoDecode",StringComparison.OrdinalIgnoreCase))continue;
+                if(!processes.Keys.Any(id=>name.StartsWith("pid_"+id+"_",StringComparison.OrdinalIgnoreCase)))continue;
+                next[name]=gpu[name].Sample;
+                System.Diagnostics.CounterSample old;
+                if(dashboardGpu==null||!dashboardGpu.TryGetValue(name,out old))continue;
+                var usage=System.Diagnostics.CounterSample.Calculate(old,next[name]);
+                if(graphicsEngine)graphics=(graphics??0)+usage;else decode=(decode??0)+usage;
+            }
+            var displays=new List<object>();
+            foreach(var entry in surfaces.OrderBy(p=>p.Key).ToArray()){
+                var a=entry.Value;
+                ulong frames=0;
+                bool available=!a.loading;
+                if(available&&a.nativeVideo)frames=Rust.aura_frames(a.output);
+                else if(available&&a.Awake)available=ulong.TryParse(await a.Core.ExecuteScriptAsync("window.auraFrameCount?.()"),out frames);
+                if(editor!=view||editorHidden||IsDisposed)return;
+                Tuple<Surface,ulong> before;
+                double? fps=null;
+                if(!a.loading&&!a.Awake)fps=0;
+                else if(available&&dashboardFrames.TryGetValue(entry.Key,out before)&&before.Item1==a&&frames>=before.Item2)fps=(frames-before.Item2)/seconds;
+                if(available&&a.Awake)dashboardFrames[entry.Key]=Tuple.Create(a,frames);
+                else dashboardFrames.Remove(entry.Key);
+                displays.Add(new {id=entry.Key+1,engine=a.nativeVideo?"Rust":"WebView2",fps,
+                    state=a.loading?"Loading":a.paused?"Paused":a.idle?"Idle":a.Awake?"Playing":a.WidgetsAwake?"Widgets only":"Sleeping"});
+            }
+            dashboardCpu=processes;dashboardTime=now;dashboardGpu=next;
+            Post("dashboard "+new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new {cpu,graphics,decode,memory=memory/1048576,displays}));
+        }catch(InvalidOperationException){ResetDashboard();}
+        catch(COMException){ResetDashboard();}
+        catch(System.ComponentModel.Win32Exception){ResetDashboard();}
+        finally{dashboardBusy=false;}
+    }
     void Status(){
         Surface a;Post("status "+selected+" "+(!surfaces.TryGetValue(selected,out a)?"off":a.loading?"loading":a.paused?"paused":"active"));
         ReportSleep();
@@ -414,6 +489,7 @@ partial class Aura : Form {
         }}
     void Toggle(){bool pause=surfaces.Values.Any(a=>!a.paused);foreach(var a in surfaces.Values){a.paused=pause;Sync(a);}Status();}
     void DisposeSurface(int id){
+        dashboardFrames.Remove(id);
         Surface a;if(!surfaces.TryGetValue(id,out a))return;
         surfaces.Remove(id);
         CloseNative(a);
@@ -463,8 +539,10 @@ partial class Aura : Form {
         }
         if(nativeTest)covered.Clear();
         bool fullscreen=covered.Count>0;
-        bool gaming=manualGame||(!nativeTest&&detectedGame!="");
-        var windows=smartIdle&&!gaming&&surfaces.Count>0?(test||nativeTest?simulatedWindows:OpaqueWindows()):null;
+        string mode=GameMode;
+        bool gaming=mode!=""&&mode!="play";
+        bool liveWidgets=gaming&&mode!="freeze";
+        var windows=smartIdle&&mode==""&&surfaces.Count>0?(test||nativeTest?simulatedWindows:OpaqueWindows()):null;
         bool suspend=gaming||fullscreen||(!test&&(!Visible||WindowState==FormWindowState.Minimized));
         if(suspend!=previewSleeping){
             previewSleeping=suspend;
@@ -473,9 +551,9 @@ partial class Aura : Form {
         foreach(var a in surfaces.Values){
             if(a.loading||a.desk.IsDisposed||!a.desk.IsHandleCreated)continue;
             bool idle=windows!=null&&!covered.Contains(a.bounds)&&FullyCovered(Screen.FromRectangle(a.bounds).WorkingArea,windows);
-            bool sleep=gaming||idle||a.autoPause&&fullscreen&&(allDisplays||covered.Contains(a.bounds));
-            if(sleep!=a.sleeping||idle!=a.idle||gaming!=a.gaming){
-                a.gaming=gaming;
+            bool sleep=gaming||idle||mode!="play"&&a.autoPause&&fullscreen&&(allDisplays||covered.Contains(a.bounds));
+            if(sleep!=a.sleeping||idle!=a.idle||liveWidgets!=a.gaming){
+                a.gaming=liveWidgets;
                 a.idle=idle;
                 a.sleeping=sleep;Sync(a);
                 Surface current;
@@ -492,7 +570,7 @@ partial class Aura : Form {
         EditorTick();
         if(timer.Interval>=200||++ticks%5==0)CheckForeground();
         bool sample=previewAudio&&PreviewAwake||surfaces.Values.Any(a=>a.SampleAudio);
-        timer.Interval=sample||surfaces.Values.Any(a=>a.Awake&&a.pointer)?50:250;
+        timer.Interval=sample&&GameMode=="adaptive"?100:sample||surfaces.Values.Any(a=>a.Awake&&a.pointer)?50:250;
         string level="level 0";
         if(sample){
             try{

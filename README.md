@@ -6,15 +6,30 @@ With a wallpaper running, minimize or close the editor to keep the wallpaper run
 
 For native video wallpapers the editor's WebView2 processes exit after a short shutdown delay. Sign-in restoration briefly uses the editor to read the library before releasing it. Browser-based wallpapers still need WebView2 for playback. Gaming mode pauses wallpaper animation and video while desktop widgets keep updating. An explicit wallpaper pause also pauses widgets. Tray controls and native weather updates work with the editor closed.
 
-In Gaming mode the System widget refreshes CPU and RAM every second and GPU usage about every three seconds. Both screens share the same readings. Aura checks the detected game every two seconds and scans for other games when it exits. For Java games such as Mindustry, Aura also checks that the game window still belongs to the same process and has a recognized title.
+## Game profiles and performance
+
+In **Settings → Gaming**, save a profile with the executable name, such as `dota2.exe`, or enter `Mindustry` for the Java game. Automatic detection must be on. Profiles also register new game names. Exclusions override profiles. Aura follows one game at a time and scans for another when it exits.
+
+| Profile | Wallpaper | Widgets |
+| --- | --- | --- |
+| Adaptive widgets (default) | Paused | System and media refresh every three seconds. Visualizers run at up to 10 Hz. |
+| Live widgets | Paused | CPU, RAM and media refresh every second. GPU refreshes every three seconds. |
+| Freeze everything | Paused | Hold the last reading |
+| Keep playing | Playing even under fullscreen or smart idle | Normal refresh |
+
+Manual Gaming mode takes priority and uses adaptive widgets. An explicit wallpaper pause always wins. Smart idle suspends covered displays outside Gaming mode. On supported video scenes, matching displays share text layout, system readings and simultaneous weather requests. Text is drawn at each monitor's own resolution. The Rust engine checks the default GPU for H.264 decode capability before trying an alternate hardware adapter. Windows Media Foundation chooses the actual decoder for the file.
+
+Open **Settings → Performance** to see total CPU capacity used, private memory and GPU 3D and video decode engine usage for Aura and its WebView2 processes. The dashboard samples every two seconds while visible. Display FPS counts wallpaper frames, excluding widget redraws and game frames. Missing counters show a dash. GPU engines can overlap.
+
+When two screens share a native video, Aura can reuse a converted frame if the buffer dimensions and crop match. Each screen keeps its own presentation surface so pausing one display leaves the other running.
 
 Windows automatically uses the [Rust renderer](native/README.md) for supported video wallpapers. Each display can independently use the WebView2 player for other scenes or when native playback fails. The editor still uses WebView2. Start with `Aura.exe --legacy` to force compatibility playback.
 
 A Three.js wallpaper studio for Windows and KDE Plasma 6. Customize the built-in animated fox and Pip avatar, bring your own media, or animate a model on a timeline.
 
-## Windows 0.4.8
+## Windows 0.4.9 development build
 
-Download [Aura Setup](https://github.com/lintangxii/Aura/releases/download/v0.4.8/Aura-0.4.8-Setup.exe) for a per-user installation with a Start menu shortcut, or extract the [Windows ZIP](https://github.com/lintangxii/Aura/releases/download/v0.4.8/Aura-0.4.8-Windows.zip). Exit Aura before installing. Uninstall through Windows Settings → Apps → Installed apps. The uninstaller leaves your profile and library intact.
+For the current stable version (0.4.8), download [Aura Setup](https://github.com/lintangxii/Aura/releases/download/v0.4.8/Aura-0.4.8-Setup.exe) for a per-user installation with a Start menu shortcut, or extract the [Windows ZIP](https://github.com/lintangxii/Aura/releases/download/v0.4.8/Aura-0.4.8-Windows.zip). Exit Aura before installing. Uninstall through Windows Settings → Apps → Installed apps. The uninstaller leaves your profile and library intact.
 
 Settings → Desktop → Check startup shows the registered launcher. Windows can separately disable startup apps. Automatic updates are opt-in. Interrupted downloads retry at the next automatic check or launch. The launcher checks staged files before use and can download a damaged update again. To replace an older launcher, install Setup or extract the full ZIP.
 
@@ -79,7 +94,7 @@ From a clean Windows checkout with PowerShell 7 and Node installed, run
 The script packages the Git index, verifies the pinned Inno Setup compiler package or accepts
 `-Compiler <path-to-ISCC.exe>`, runs app tests, and compares installed files before uninstalling.
 Omit `-TestInstall` to skip installation. The verified build directory contains the ZIP,
-Setup and SHA256SUMS.txt. Publish these files together with a stable tag such as `v0.4.8`.
+Setup and SHA256SUMS.txt. Publish these files together with a stable tag such as `v0.4.9`.
 Only the versioned Windows ZIP is used by the updater. Verify its GitHub digest against SHA256SUMS.txt.
 
 ## Source

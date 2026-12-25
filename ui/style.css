@@ -51,6 +51,14 @@ aside{position:fixed;bottom:25px;left:50%;transform:translateX(-50%);padding:13p
 @media(max-width:1150px){body,.nav button,.studio .nav button{font-size:13px}.studio .grid{--n:2}.studio .tile{aspect-ratio:3}.widget{padding:10px}.row,.header,.tabs{gap:6px}button{padding:8px}section{padding:12px}.grid{gap:8px}.logo{font-size:16px;letter-spacing:3px}.tile{padding:7px}.panel{padding:12px}.split .grid:not(.studio .grid){--n:2}.widget svg{display:none}}
 @media(max-height:710px){.studio .tile{aspect-ratio:3}.studio .tools{padding:0}.studio .nav button{padding:7px}.studio .nav{overflow:auto}}
 :root{--accent:#c79aff}
+.usage{display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:8px;font-variant-numeric:tabular-nums}
+.usage>div{padding:12px;border-radius:10px;background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.usage strong{font-size:18px;display:block;margin-top:6px}
+.screenRate,.gameEntry{display:flex;align-items:center;gap:8px;border-bottom:1px solid #8883;padding:10px 0;font-variant-numeric:tabular-nums}
+.gameEntry span,.screenRate span{flex:1;min-width:0;overflow-wrap:anywhere}
+.gameEntry small,.screenRate small,.usage small{display:block;opacity:.75}
+.screenRate b{color:var(--accent)}
+.gameEntry button{padding:7px 10px}
 .nav{overflow:auto;scrollbar-width:thin}
 .nav button.on,.on{background:color-mix(in srgb,var(--accent) 38%,#171627);border-color:var(--accent)}
 button.primary{background:linear-gradient(110deg,color-mix(in srgb,var(--accent) 85%,white),var(--accent));color:#16131f}

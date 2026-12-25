@@ -12,6 +12,17 @@ export function seek(seconds){
  if(seconds!==null){t=seconds;mixer?.setTime(seconds);if(s.video&&video.duration)video.currentTime=seconds%video.duration}
 }
 export const time=()=>t
+// Video-only surfaces can bypass the Three.js render loop entirely.
+export function frameCount(){
+ if(!s)return null
+ if(s.video&&!s.model&&s.fx==='None'){
+ const session=playback.videoInfo()
+ if(session?.role==='mirror')return session.frames
+ const quality=video.getVideoPlaybackQuality?.()
+ return quality?Math.max(0,quality.totalVideoFrames-quality.droppedVideoFrames):null
+ }
+ return window.auraFrames
+}
 
 const el=id=>document.getElementById(id)
 const stage=el('stage'),sky=el('sky'),video=document.querySelector('video'),fx=el('fx'),ctx=fx.getContext('2d')
@@ -322,8 +333,8 @@ function frame(now){
  el('gl').style.filter=s.glow?'drop-shadow(0 0 '+s.glow+'px '+s.tint+')':'none'
  garments?.update(s,dt*s.speed,t)
  drawModel(renderer,scene,camera,s.shading==='Studio'?s.outline:0)
- if(window.auraFrames!==undefined)window.auraFrames++
  }
+ if(window.auraFrames!==undefined&&(renderer&&pivot.children.length||s.fx!=='None'||par))window.auraFrames++
  if(s.fx!=='None')effects(w,h)
 }
 

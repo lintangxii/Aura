@@ -52,6 +52,7 @@ partial class Aura {
     void HideEditor(){
         if(exiting)return;
         editorHidden=true;
+        ResetDashboard();
         editorGeneration++;
         tray.Visible=true;
         Hide();

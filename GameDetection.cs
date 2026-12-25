@@ -13,6 +13,28 @@ partial class Aura {
     bool scanningGames;
     GameDetector detector;
     string detectedGame="";
+    readonly Dictionary<string,string> profiles=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+    string GameMode {
+        get {
+            if(manualGame)return "adaptive";
+            if(nativeTest||detectedGame=="")return "";
+            string mode;
+            return profiles.TryGetValue(detectedGame,out mode)?mode:"adaptive";
+        }
+    }
+    void GameProfiles(string json){
+        if(json.Length>16384)return;
+        Dictionary<string,string> next;
+        try{next=new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<Dictionary<string,string>>(json);}
+        catch(ArgumentException){return;}
+        catch(InvalidOperationException){return;}
+        profiles.Clear();
+        if(next!=null)foreach(var pair in next){
+            if(pair.Value=="play"||pair.Value=="live"||pair.Value=="freeze")
+                profiles[pair.Key]=pair.Value;
+        }
+        CheckForeground();
+    }
     void ReplaceDetector(GameDetector next){
         // A running scan owns its detector until its continuation returns.
         if(detector!=null&&!scanningGames)detector.Dispose();

@@ -129,27 +129,78 @@ function updateTimeline(now){
  lastTimeline=now;refreshTimeline()
 }
 let detectedGame=''
+const gameModes={adaptive:'Adaptive widgets',live:'Live widgets',freeze:'Freeze everything',play:'Keep playing'}
+const profileName=name=>name.trim().replace(/\.exe$/i,'').toLowerCase()
+const validGame=name=>name.length>0&&name.length<=100&&!/^[-.]|[,;\\/:*?"<>|\x00-\x1f]/.test(name)&&!['java','javaw','__proto__'].includes(name)
+function readProfiles(){
+ try{
+ const entries=Object.entries(JSON.parse(localStorage.gameProfiles||'{}'))
+ return Object.fromEntries(entries.filter(([name,mode])=>validGame(name)&&Object.hasOwn(gameModes,mode)).slice(0,64))
+ }catch{return {}}
+}
+const gameProfiles=test?{}:readProfiles()
+function activeMode(){
+ const id=profileName(detectedGame)
+ return !gaming&&Object.hasOwn(gameProfiles,id)?gameProfiles[id]:'adaptive'
+}
 function configureGames(){
- send(localStorage.detectGames==='off'?'detect off':'detect on '+(localStorage.gameRules||''))
+ send('profiles '+JSON.stringify(gameProfiles))
+ send(localStorage.detectGames==='off'?'detect off':'detect on '+[localStorage.gameRules||'',...Object.keys(gameProfiles)].join(','))
 }
 function detectionStatus(){
- return detectedGame?'Gaming mode active · '+detectedGame:localStorage.detectGames==='off'?'Automatic detection off':'No game detected'
+ return detectedGame?detectedGame+' · '+gameModes[activeMode()]:localStorage.detectGames==='off'?'Automatic detection off':'No game detected'
+}
+function profileEditor(){
+ const names=Object.keys(gameProfiles).sort()
+ return '<h3>Game profiles</h3><p>Enter a process name, or use Mindustry for the Java game. Profiles add games to automatic detection. Exclusions still win.</p>'+
+ '<label>Game<input id="profileGame" class="wide" maxlength="104" placeholder="Mindustry or dota2.exe" value="'+esc(detectedGame)+'"></label>'+
+ '<label>During play<select id="profileMode">'+Object.entries(gameModes).map(([id,label])=>'<option value="'+id+'" '+(id===activeMode()?'selected':'')+'>'+label+'</option>').join('')+'</select></label>'+
+ '<p>Adaptive refreshes system readings every 3 seconds. Live refreshes CPU and RAM every second. Both pause video. Keep playing overrides smart idle and fullscreen pause.</p>'+
+ btn('saveGame','Save profile','','primary')+names.map((name,i)=>'<div class="gameEntry"><span>'+esc(name)+'<small>'+gameModes[gameProfiles[name]]+'</small></span>'+btn('editGame'+i,'Edit')+btn('removeGame'+i,'Remove')+'</div>').join('')
+}
+function editGame(k){
+ const name=Object.keys(gameProfiles).sort()[parseInt(k.match(/\d+$/)?.[0])]
+ if(k.startsWith('editGame')){
+ $('#profileGame').value=name;$('#profileMode').value=gameProfiles[name];return
+ }
+ if(k==='saveGame'){
+ const id=profileName($('#profileGame').value)
+ if(!validGame(id))return toast('Use a game name without a folder path, such as Mindustry.')
+ if(!Object.hasOwn(gameProfiles,id)&&Object.keys(gameProfiles).length>=64)return toast('Remove a profile first. The limit is 64.')
+ gameProfiles[id]=$('#profileMode').value
+ }else delete gameProfiles[name]
+ localStorage.gameProfiles=JSON.stringify(gameProfiles)
+ configureGames()
+ $('#profiles').innerHTML=profileEditor()
+ $('#gameStatus').textContent=detectionStatus()
+ refreshPlaybackLabel()
+ toast(k==='saveGame'?'Profile saved':'Profile removed')
 }
 function gameSettings(){
- return '<label><input id="detectGames" type="checkbox" '+(localStorage.detectGames==='off'?'':'checked')+'> Automatically pause all displays for games</label>'+
+ return '<label><input id="detectGames" type="checkbox" '+(localStorage.detectGames==='off'?'':'checked')+'> Automatically detect games</label>'+
  '<p id="gameStatus">'+esc(detectionStatus())+'</p><p>Includes windowed and background games. Resumes when the last game exits.</p>'+
  '<label>Game exceptions and additions<input class="wide" id="gameRules" maxlength="1024" placeholder="MyGame.exe, -Ignored.exe" value="'+esc(localStorage.gameRules||'')+'"></label>'+
  '<p>Separate executable names with commas. Add a hyphen before a name to ignore it. Changes save when you leave the field.</p>'+
- '<label><input id="gaming" type="checkbox" '+(gaming?'checked':'')+'> Keep paused manually</label><p>Stays paused after games close. Also available from the tray.</p>'
+ '<div id="profiles">'+profileEditor()+'</div><label><input id="gaming" type="checkbox" '+(gaming?'checked':'')+'> Keep paused manually</label><p>Overrides profiles with adaptive widgets. Stays paused after games close.</p>'
 }
-let automatic=false,updateText='Version 0.4.8',startupReport='Check sign-in registration for this Windows account.'
+let automatic=false,updateText='Version 0.4.9',startupReport='Check sign-in registration for this Windows account.'
 const enabled=(id,initial)=>localStorage[id]===undefined?initial:localStorage[id]==='on'
 const setting=(id,name,initial=true)=>'<label><input type="checkbox" id="'+id+'" '+(enabled(id,initial)?'checked':'')+'> '+name+'</label>'
 function sendPerformance(){
  send('performance '+(enabled('smartIdle',true)?' idle':'')+(enabled('saveMemory',true)?' memory':'')+(enabled('hideDock',false)?' hide':''))
 }
+let dashboardTimer,lastDashboard
+function showDashboard(data){
+ const host=$('#dashboard')
+ if(!host)return
+ lastDashboard=data
+ const percent=n=>Number.isFinite(n)?n.toFixed(2)+'%':'—'
+ const metrics=[['CPU',percent(data.cpu)],['GPU 3D',percent(data.graphics)],['Decode',percent(data.decode)],['Private RAM',data.memory+' MiB']]
+ host.innerHTML='<div class="usage">'+metrics.map(([name,value])=>'<div><small>'+name+'</small><strong>'+value+'</strong></div>').join('')+'</div>'+
+ (data.displays.map(d=>'<div class="screenRate"><span>Display '+d.id+' · '+esc(d.engine)+'<small>'+esc(d.state)+'</small></span><b>'+(d.fps==null?'—':d.fps.toFixed(1))+' FPS</b></div>').join('')||'<p>No wallpapers running.</p>')
+}
 function performancePanel(){
- return '<h2>Performance</h2>'+setting('smartIdle','Smart idle')+'<p>Pause each display when windows cover its entire work area.</p>'+
+ return '<h2>Performance</h2><div id="dashboard">Measuring Aura…</div><p>Aura and its WebView2 processes · updated every 2 seconds. FPS counts wallpaper frames. A dash means data is unavailable.</p>'+setting('smartIdle','Smart idle')+'<p>Pause each display when windows cover its entire work area.</p>'+
  setting('saveMemory','Save memory while paused')+'<p>Unload video decoders and 3D resources after 2.5 seconds.</p>'+
  '<h2>Video wallpapers</h2>'+setting('videoShare','Share video decoding across displays')+
  '<p>Use the same muted library video and speed to synchronize screens.</p>'+
@@ -158,7 +209,7 @@ function performancePanel(){
  setting('hideDock','Hide dock until pointer approaches',false)+'<hr>'
 }
 function updatePanel(){
- return '<hr><h2>Updates · 0.4.8</h2><label><input type="checkbox" id="automatic" '+(automatic?'checked':'')+'> Install stable updates automatically</label>'+
+ return '<hr><h2>Updates · 0.4.9</h2><label><input type="checkbox" id="automatic" '+(automatic?'checked':'')+'> Install stable updates automatically</label>'+
  '<p>Check GitHub daily. Verified updates take effect on the next launch.</p><p id="updateText">'+esc(updateText)+'</p>'+
  row(btn('checkRelease','Check now'),btn('accessRelease','GitHub access'))+btn('resetRelease','Use original version on next launch','','flat')
 }
@@ -425,7 +476,7 @@ const apply=()=>row(displays.length>1?monitorMenu(true):'',btn('apply',allScreen
 let list=[],fav=JSON.parse(localStorage.fav||'[]')
 let displaySleeping=false,smartSleeping=false
 function playbackLabel(){
- if(detectedGame)return 'Gaming mode · '+detectedGame+' · Paused'
+ if(detectedGame&&activeMode()!=='play')return 'Gaming mode · '+detectedGame+' · Paused'
  if(gaming)return 'Paused by Gaming mode'
  if(status==='off')return 'Preview'
  if(status==='paused')return 'Paused on '+liveLabel()
@@ -489,10 +540,18 @@ function lightingControls(){
 }
 function draw(){
  if(wall)return
+ clearInterval(dashboardTimer)
+ if(page!=='Settings')lastDashboard=null
+ if(!plasma&&page==='Settings'){
+ const sampleDashboard=()=>{if((test||!document.hidden)&&page==='Settings')send('dashboard')}
+ sampleDashboard()
+ dashboardTimer=setInterval(sampleDashboard,2000)
+ }
  list=filterList();theme()
  const fullscreen=document.body.classList.contains('full')
  if(!fullscreen)document.body.append(stage)
  main.innerHTML=page==='Studio'?studio():showMenu(page)+'<section><div class="header"><h1>'+ (page==='Home'?('Good '+(new Date().getHours()<12?'morning':new Date().getHours()<18?'afternoon':'evening')):favorites?'Favorites':page)+'</h1><input id="search" placeholder="Search wallpapers" value="'+esc(search)+'"></div>'+content()+'</section>'
+ if(page==='Settings'&&lastDashboard)showDashboard(lastDashboard)
  if(page==='Studio'&&panel==='Camera')lightingControls()
  const mount=$('.mount')
  if(!fullscreen)mount?.prepend(stage)
@@ -593,6 +652,7 @@ document.ondrop=async e=>{
  return pick(/\.(glb|gltf|vrm|obj|fbx)$/i.test(f.name),f)
 }
 async function act(k){
+ if(k==='saveGame'||/^(editGame|removeGame)\d+$/.test(k))return editGame(k)
  if(batch&&['apply','applyAll','rotate','noRotate','stop','toggle'].includes(k))return toast('Applying wallpaper…')
  if(k==='submitLocal')return submitLocal()
  if(/^(review|approve|archive):/.test(k))return localAction(k)
@@ -785,6 +845,7 @@ stage.onpointermove=e=>{
 stage.onwheel=e=>{if(page==='Studio'&&state.model&&!wall){state.scale=Math.max(5,Math.min(300,state.scale-Math.sign(e.deltaY)*5));if(panel==='Model')$('#props').innerHTML=props()}}
 bridge.addEventListener('message',e=>{
  let m=e.data
+ if(m.startsWith('dashboard '))return showDashboard(JSON.parse(m.slice(10)))
  if(m.startsWith('startup-report ')){
  startupReport=m.slice('startup-report '.length)
  if($('#startupReport'))$('#startupReport').textContent=startupReport
@@ -819,9 +880,10 @@ bridge.addEventListener('message',e=>{
  }
  if(m==='game on'||m==='game off'){
  gaming=m==='game on'
+ if($('#gameStatus'))$('#gameStatus').textContent=detectionStatus()
  refreshPlaybackLabel()
  if($('#gaming'))$('#gaming').checked=gaming
- toast(gaming?'Manual pause on':detectedGame?'Still paused for '+detectedGame:'Manual pause off')
+ toast(gaming?'Manual pause on':detectedGame&&activeMode()!=='play'?'Still paused for '+detectedGame:'Manual pause off')
  return
  }
  if(test&&m==='test-workshop'){workshopTest=true;return}
@@ -912,6 +974,7 @@ else{
  send('ready')
 }
 if(test||wall)window.auraFrames=0
+if(wall)window.auraFrameCount=E.frameCount
 if(window.auraBenchmark)window.auraStyle=(shading,outline)=>{
  Object.assign(state,{shading,outline,matchLight:false})
 }
@@ -920,6 +983,21 @@ async function regressions(wait){
  const failures=[]
  let total=0
  const check=(pass,name)=>{total++;if(!pass)failures.push(name)}
+ await navigate('Settings',state)
+ if(window.auraBenchmark){
+ // Two snapshots are needed for CPU. Allow for slow initial Windows counter discovery.
+ for(let i=0;i<100&&!$('#dashboard .usage strong')?.textContent.includes('%');i++)await wait(100)
+ check($('#dashboard .usage strong')?.textContent.includes('%')&&$('#dashboard').textContent.includes('MiB'),'live process dashboard '+$('#dashboard')?.innerText)
+ }
+ $('#profileGame').value='Mindustry.exe';$('#profileMode').value='live'
+ await act('saveGame')
+ check(readProfiles().mindustry==='live'&&$('.gameEntry'),'save game profile')
+ await act('editGame0')
+ check($('#profileMode').value==='live'&&$('#profileGame').value==='mindustry','edit game profile')
+ await act('removeGame0')
+ check(!readProfiles().mindustry&&!$('.gameEntry'),'remove game profile')
+ showDashboard({cpu:0.54,graphics:1,decode:null,memory:120,displays:[{id:1,engine:'Rust',state:'Playing',fps:30}]})
+ check($('#dashboard').textContent.includes('30.0 FPS')&&$('#dashboard').textContent.includes('0.54%'),'dashboard values')
  check(performancePanel().includes('smartIdle')&&performancePanel().includes('saveMemory')&&updatePanel().includes('checkRelease'),'performance and update settings')
  await act('Studio');await act('Camera')
  input('[data-key="shading"]','Classic')
