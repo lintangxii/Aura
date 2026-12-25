@@ -66,7 +66,7 @@ try {
     }
     node "$payload\workshop\test.mjs"
     if($LASTEXITCODE){throw 'Workshop failed'}
-    foreach($mode in '--check','--check --startup','--check --startup --native-test','--check --startup --legacy --fallback-test','--test --gaming-test'){
+    foreach($mode in '--check','--check --startup','--check --startup --native-test --editor-test','--check --startup --legacy --fallback-test','--test --gaming-test'){
         Invoke-ReleaseCheck "$payload\Aura.exe" $mode
         if($mode.StartsWith('--check')){Get-Content "$testTemp\AuraTestView\startup.txt"}
         else{Get-Content "$testTemp\AuraTestView\pass.txt","$testTemp\AuraTestView\performance.txt"}

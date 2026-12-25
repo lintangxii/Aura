@@ -1,5 +1,11 @@
 ﻿# Aura
 
+## Running in the Windows tray
+
+With a wallpaper running, minimize or close the editor to keep the wallpaper running. Aura keeps the current scene draft in memory and disposes the editor. Double-click the tray icon, choose **Open Aura**, or launch Aura again to reopen it. Use **Exit Aura** in the tray to quit. Save unfinished work before exiting.
+
+For native video wallpapers the editor's WebView2 processes exit after a short shutdown delay. Sign-in restoration briefly uses the editor to read the library before releasing it. Browser-based wallpapers still need WebView2 for playback. Gaming mode, tray controls and native weather updates work with the editor closed.
+
 Windows automatically uses the [Rust renderer](native/README.md) for supported video wallpapers. Each display can independently use the WebView2 player for other scenes or when native playback fails. The editor still uses WebView2. Start with `Aura.exe --legacy` to force compatibility playback.
 
 A Three.js wallpaper studio for Windows and KDE Plasma 6. Customize the built-in animated fox and Pip avatar, bring your own media, or animate a model on a timeline.

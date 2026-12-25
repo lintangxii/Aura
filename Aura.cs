@@ -34,7 +34,7 @@ partial class Aura : Form {
     static string root=Application.StartupPath;
     static bool test,check;
     static CoreWebView2Environment env;
-    WebView2 view=new WebView2();
+    WebView2 view;
     sealed class DesktopWindow:Form {
         protected override bool ShowWithoutActivation {get{return true;}}
     }
@@ -69,7 +69,7 @@ partial class Aura : Form {
     [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx([In,Out] ulong[] memory);
     long idle0,total0;
     bool newProfile,startupEnabled;
-    void Post(string text) { if(!view.IsDisposed && view.CoreWebView2!=null)view.CoreWebView2.PostWebMessageAsString(text); }
+    void Post(string text) { if(view!=null && !view.IsDisposed && view.CoreWebView2!=null)view.CoreWebView2.PostWebMessageAsString(text); }
     Screen[] Screens {get{return Screen.AllScreens.OrderByDescending(a=>a.Primary).ToArray();}}
     void Setup(){
         bool enabled=startupEnabled;
@@ -105,6 +105,7 @@ partial class Aura : Form {
         }catch{gpu="-";}
     }
     async void Stats(object sender,EventArgs args){
+        foreach(var screen in surfaces.Values)if(screen.nativeVideo&&screen.Awake)RefreshWeather(screen);
         bool stats=PreviewAwake&&previewMetrics||surfaces.Values.Any(a=>a.Awake&&a.metrics);
         bool music=PreviewAwake&&previewMusic||surfaces.Values.Any(a=>a.Awake&&a.music);
         if(!stats&&!music)return;
@@ -152,7 +153,8 @@ partial class Aura : Form {
         if(quietStart){ShowInTaskbar=false;WindowState=FormWindowState.Minimized;}
         else if(test){ShowInTaskbar=false; ClientSize=new Size(1230,760); }
         else if(Screen.PrimaryScreen.WorkingArea.Width<1480 || Screen.PrimaryScreen.WorkingArea.Height<930) WindowState=FormWindowState.Maximized;
-        Controls.Add(view);
+        editorHidden=quietStart&&!check;
+        if(!test&&!check)openSignal=new System.Threading.EventWaitHandle(false,System.Threading.EventResetMode.AutoReset,SignalName);
         Shown+=async delegate{if(test)File.AppendAllText(Path.Combine(testPath,"trace.log"),"Shown ");
             try{
                 if(quietStart){
@@ -163,10 +165,7 @@ partial class Aura : Form {
                     }
                     if(IsDisposed)return;
                 }
-                string folder=(test||check)?Path.Combine(testPath,"testprofile"):Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AuraWall","Profile");
-                newProfile=!Directory.Exists(folder);
-                env=await CoreWebView2Environment.CreateAsync(null,folder);
-                if(test)File.AppendAllText(Path.Combine(testPath,"trace.log"),"env ");await Init(view,test?"?test":"");
+                await OpenEditor();
             }catch(Exception e){Fail(e.ToString());}
         };
         if(!test){
@@ -176,25 +175,25 @@ partial class Aura : Form {
             gameSwitch.Click+=delegate{SetManualGame(gameSwitch.Checked);};
             menu.Items.Add(gameSwitch);
             menu.Items.Add("Pause / resume",null,delegate{Toggle();});
-            menu.Items.Add("Stop wallpaper",null,delegate{Post("stop-all");Stop();Restore();});
-            menu.Items.Add("Exit Aura",null,delegate{Close();});
+            menu.Items.Add("Stop wallpaper",null,delegate{StopFromTray();});
+            menu.Items.Add("Exit Aura",null,delegate{exiting=true;Close();});
             tray=new NotifyIcon{Icon=Icon,Text="Aura",ContextMenuStrip=menu};
             tray.DoubleClick+=delegate{Restore();};
             Resize+=delegate{if(WindowState==FormWindowState.Minimized && surfaces.Count>0) Hide();};
         }
         gameTimer.Tick+=delegate{ScanGames();};
-        FormClosing+=delegate{detector=null;gameTimer.Dispose();StopUpdates();};
+        FormClosing+=ClosingEditor;
         videoTimer.Tick+=VideoTick;timer.Tick+=Tick;timer.Start();meter.Tick+=Stats;meter.Start();
-        FormClosing+=delegate{timer.Stop();meter.Stop();spotify.Close();Stop();if(endpoint!=null)endpoint.Dispose();if(devices!=null)devices.Dispose();if(tray!=null)tray.Dispose();};
     }
-    void Restore(){quietStart=false;ShowInTaskbar=true;Show();WindowState=FormWindowState.Normal;Activate();}
     async System.Threading.Tasks.Task Init(WebView2 v,string query){
         v.Dock=DockStyle.Fill; v.DefaultBackgroundColor=BackColor;
         await v.EnsureCoreWebView2Async(env);
         var c=v.CoreWebView2;
+        browserId=(int)c.BrowserProcessId;
         if(nativeEnabled&&v==view)await c.AddScriptToExecuteOnDocumentCreatedAsync("window.auraNative=true");
         if(benchmark)await c.AddScriptToExecuteOnDocumentCreatedAsync("window.auraBenchmark=true");
-        if(nativeTest&&v==view)await c.AddScriptToExecuteOnDocumentCreatedAsync("window.auraNativeFixture=true");
+        if(v==view&&draft!=null)await c.AddScriptToExecuteOnDocumentCreatedAsync("window.auraResume=JSON.parse("+new System.Web.Script.Serialization.JavaScriptSerializer{MaxJsonLength=int.MaxValue}.Serialize(draft)+")");
+        if(nativeTest&&!hostStarted&&v==view)await c.AddScriptToExecuteOnDocumentCreatedAsync("window.auraNativeFixture=true");
         if(quietStart&&v==view)await c.AddScriptToExecuteOnDocumentCreatedAsync("window.auraQuietStart=true");
         if(v!=view||nativeEnabled)VideoRequests(c,v);
         c.SetVirtualHostNameToFolderMapping("aura.local",Path.Combine(root,"ui"),CoreWebView2HostResourceAccessKind.Deny);
@@ -216,7 +215,7 @@ partial class Aura : Form {
             }
         };
         c.WebMessageReceived+=async (o,e)=>{
-            if(!e.Source.StartsWith("https://aura.local/index.html"))return;
+            if(exiting||v.IsDisposed||!e.Source.StartsWith("https://aura.local/index.html"))return;
             string msg=e.TryGetWebMessageAsString();
             if(nativeEnabled&&v==view&&e.Source=="https://aura.local/index.html"&&msg.StartsWith("rust-")){NativeMessage(msg);return;}
             Surface surface=surfaces.Values.FirstOrDefault(a=>a.live==v);
@@ -291,6 +290,9 @@ partial class Aura : Form {
                             await OpenSurface(pair.Key,true,output.paused);
                     }
                 }
+                if(msg=="stopped-all"){
+                    try{File.Delete(StopMarker);}catch(IOException){}catch(UnauthorizedAccessException){}
+                }
                 if(msg=="stop")Remove(selected);
                 if(msg=="toggle"){Surface a;if(surfaces.TryGetValue(selected,out a)){a.paused=!a.paused;Sync(a);Status();}}
                 if(msg=="dock-list")Post("apps "+DockBar.Names());
@@ -302,15 +304,24 @@ partial class Aura : Form {
                     }catch(Exception ex){Fail(ex.Message);}
                 }
                 if(msg=="ready"){
-                    if(check&&quietStart&&!nativeTest)await c.ExecuteScriptAsync("localStorage.live0=JSON.stringify({name:'Startup test',bg:0,fx:'None',fps:30});localStorage.stopped0='no';localStorage.stopped1='yes'");
-                    if(check)TestStartupRegistration();
-                    else ConfigureStartup(null);
+                    bool firstReady=!hostStarted;
+                    hostStarted=editorReady=true;
+                    draft=null;
+                    if(firstReady&&check&&quietStart&&!nativeTest)await c.ExecuteScriptAsync("localStorage.live0=JSON.stringify({name:'Startup test',bg:0,fx:'None',fps:30});localStorage.stopped0='no';localStorage.stopped1='yes'");
+                    if(firstReady){
+                        if(check)TestStartupRegistration();
+                        else ConfigureStartup(null);
+                    }
+                    if(File.Exists(StopMarker))Post("stop-all");
                     Setup();Post(previewSleeping?"suspend":"wake");
                     Budget(view,previewSleeping||!previewVisible);
-                    if(!check)StartUpdates();
+                    if(!check){
+                        if(firstReady)StartUpdates();else ReportUpdate(updateStatus);
+                        if(spotify.Connected)Post("spotify connected");
+                    }
                     if(manualGame)Post("game on");
                     Post("detected "+detectedGame);
-                    if(check){
+                    if(check&&firstReady){
                         await System.Threading.Tasks.Task.Delay(1250);
                         const int WM_GETICON=0x7F;
                         IntPtr small,large;
@@ -328,7 +339,7 @@ partial class Aura : Form {
                                 Fail("Startup restoration or tray visibility failed");return;
                             }
                         }
-                        var ui=await c.ExecuteScriptAsync("JSON.stringify([document.querySelector('h1').innerText,document.querySelectorAll('.tile').length,document.querySelector('.hero').innerText])");
+                        var ui=await view.CoreWebView2.ExecuteScriptAsync("JSON.stringify([document.querySelector('h1').innerText,document.querySelectorAll('.tile').length,document.querySelector('.hero').innerText])");
                         File.WriteAllText(Path.Combine(testPath,"startup.txt"),"registration, move, update, disable, re-enable, migration passed. "+(quietStart?"hidden tray, display restored, stopped display skipped ":"")+ui);Close();return;
                     }
                 }
@@ -392,11 +403,12 @@ partial class Aura : Form {
         CloseNative(a);
         if(a.dock!=null)a.dock.Dispose();
         a.desk.Dispose();
+        DropUnusedEnvironment();
     }
     void Remove(int id){
         if(batchTarget==id){batchTarget=-1;Post("screen-result "+id+" failed");}
         DisposeSurface(id);
-        if(tray!=null)tray.Visible=quietStart||surfaces.Count>0;
+        if(tray!=null)tray.Visible=editorHidden||quietStart||surfaces.Count>0;
         Status();
     }
     void Stop(){foreach(int id in surfaces.Keys.ToArray())Remove(id);}
@@ -460,6 +472,7 @@ partial class Aura : Form {
         }
     }
     void Tick(object o,EventArgs e){
+        EditorTick();
         if(timer.Interval>=200||++ticks%5==0)CheckForeground();
         bool sample=previewAudio&&PreviewAwake||surfaces.Values.Any(a=>a.audio&&a.Awake);
         timer.Interval=sample||surfaces.Values.Any(a=>a.Awake&&a.pointer)?50:250;
@@ -475,7 +488,7 @@ partial class Aura : Form {
         foreach(var pair in surfaces.ToArray()){
             var a=pair.Value;var desk=a.desk;
             if(a.loading)continue;
-            if(desk.IsDisposed||!desk.IsHandleCreated||GetParent(desk.Handle)==zero){Remove(pair.Key);Restore();continue;}
+            if(desk.IsDisposed||!desk.IsHandleCreated||GetParent(desk.Handle)==zero){Remove(pair.Key);if(!editorHidden)Restore();continue;}
             Rectangle b=a.bounds;
             if(!a.Awake)continue;
             if(a.nativeVideo){
@@ -535,7 +548,12 @@ partial class Aura : Form {
             var live=native?null:new WebView2();
             a=new Surface{desk=desk,live=live,paused=paused,bounds=Screens[id].Bounds,loading=true};
             surfaces.Add(id,a);
-            if(live!=null){desk.Controls.Add(live);await Init(live,null);}
+            if(live!=null){
+                desk.Controls.Add(live);
+                await EnsureEnvironment();
+                if(desk.IsDisposed)return;
+                await Init(live,null);
+            }
             if(desk.IsDisposed)return;
             SetWindowLong(h,-16,(GetWindowLong(h,-16)&0x7fffffff)|0x40000000);
             SetParent(h,parent);
@@ -553,7 +571,7 @@ partial class Aura : Form {
             }
             string uri="https://aura.local/index.html?wall#"+id;
             a.opening=true;
-            await view.CoreWebView2.ExecuteScriptAsync("void window.open('"+uri+"','_blank')");
+            if(view!=null&&(editorReady||test))await view.CoreWebView2.ExecuteScriptAsync("void window.open('"+uri+"','_blank')");
             if(a.opening&&!desk.IsDisposed){
                 a.opening=false;a.Core.Navigate(uri);
             }
@@ -571,7 +589,8 @@ partial class Aura : Form {
         if(!test&&!check&&!args.Contains("--updated")&&!args.Contains("--skip-update")&&LaunchNewer(args.Contains("--startup")))return;
         if(test){Directory.CreateDirectory(testPath);File.WriteAllText(Path.Combine(testPath,"error.txt"),"");File.WriteAllText(Path.Combine(testPath,"pass.txt"),"");}bool first;
         using(var guard=new System.Threading.Mutex(true,(test||check)?"AuraWallpaperTest":"AuraWallpaperApp",out first)){
-            if(!first){if(test||check||args.Contains("--startup"))return;MessageBox.Show("Aura is already running. Check the system tray.");return;}
+            if(!first){if(test||check||args.Contains("--startup"))return;try{using(var signal=System.Threading.EventWaitHandle.OpenExisting(SignalName))signal.Set();}
+                catch(System.Threading.WaitHandleCannotBeOpenedException){MessageBox.Show("Aura is already running. Check the system tray.");}return;}
             Application.EnableVisualStyles();if(test)File.WriteAllText(Path.Combine(testPath,"trace.log"),"start ");if(test||check)Application.ThreadException+=(o,e)=>{
                 Environment.ExitCode=1;
                 File.AppendAllText(Path.Combine(testPath,"error.txt"),e.Exception.ToString()+Environment.NewLine);

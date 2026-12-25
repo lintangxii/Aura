@@ -128,7 +128,7 @@ async function start(p,solo=false){
  const {s,asset}=p
  const valid=()=>id===serial&&p===session
  const w=Math.round(innerWidth*devicePixelRatio),h=Math.round(innerHeight*devicePixelRatio)
- const share=!solo&&on('videoShare')&&!s.volume&&window.opener&&video.requestVideoFrameCallback
+ const share=!solo&&on('videoShare')&&!s.volume&&window.opener&&!window.opener.closed&&video.requestVideoFrameCallback
  p.role='starting'
  if(share){
  const hub=window.opener.auraStreams??=new Map()

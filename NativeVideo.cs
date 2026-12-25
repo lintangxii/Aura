@@ -105,6 +105,7 @@ partial class Aura {
         if(count==2)Require(surfaces[1-target].nativeVideo,"Decoder failure displaced another video");
         await web.ExecuteScriptAsync("testApplyNative(1)");
         await WaitRenderer(target,true);
+        if(editorTest)await TestEditorLifecycle();
         NativeLog("PASS mixed displays, unsupported speed, decoder failure and native recovery");
         if(count==2){
             Require(surfaces[0].moviePath!=surfaces[1].moviePath,"Independent decoder requested");
@@ -113,6 +114,7 @@ partial class Aura {
             await Task.Delay(750);
             Require(Rust.aura_frames(surfaces[1].output)>frames,"Removing a screen stalled the other video");
         }
+        if(editorTest)await CheckDetachedFallback();
         NativeLog("PASS native widgets, independent pause, gaming, resume and reload");
     }
     int pauseGeneration;
@@ -133,6 +135,8 @@ partial class Aura {
         public Widget[] widgets {get;set;}
         public string note {get;set;}
         public string weatherText {get;set;}
+        public string city {get;set;}
+        public DateTime weatherDue;
         public string ink {get;set;}
         public string key {get;set;}
         public int bytes {get;set;}
@@ -174,16 +178,36 @@ partial class Aura {
             slot++;
         }
     }
+    // Weather belongs to the wallpaper even after the editor's browser exits.
+    static readonly System.Net.Http.HttpClient forecasts=new System.Net.Http.HttpClient{Timeout=TimeSpan.FromSeconds(15)};
+    async void RefreshWeather(Surface a){
+        var scene=a.scene;
+        if(scene==null||scene.weatherDue>DateTime.UtcNow||string.IsNullOrWhiteSpace(scene.city)||
+           !scene.widgets.Any(w=>w.type=="Weather"))return;
+        scene.weatherDue=DateTime.UtcNow.AddMinutes(30);
+        try{
+            var json=new System.Web.Script.Serialization.JavaScriptSerializer();
+            dynamic geo=json.DeserializeObject(await forecasts.GetStringAsync(
+                "https://geocoding-api.open-meteo.com/v1/search?count=1&name="+Uri.EscapeDataString(scene.city)));
+            var city=geo["results"][0];
+            string url=string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "https://api.open-meteo.com/v1/forecast?current=temperature_2m&latitude={0}&longitude={1}",
+                city["latitude"],city["longitude"]);
+            dynamic report=json.DeserializeObject(await forecasts.GetStringAsync(url));
+            scene.weatherText=city["name"]+"   "+Math.Round((double)report["current"]["temperature_2m"])+"°C · Open-Meteo";
+        }catch(Exception){
+            // Keep the last good reading if the weather service is offline.
+            scene.weatherDue=DateTime.UtcNow.AddMinutes(5);
+        }
+        if(!exiting&&a.Awake&&a.scene==scene)DrawWidgets(a,0,false);
+    }
     void NativeMessage(string msg){
         var parts=msg.Split(new[]{' '},3);
         if(parts.Length<2)return;
         var a=surfaces.Values.FirstOrDefault(s=>s.token==parts[1]);
         if(a==null)return;
         try{
-            if(parts[0]=="rust-weather"&&parts.Length==3&&a.scene!=null){
-                a.scene.weatherText=parts[2];
-                if(a.Awake)DrawWidgets(a,0,false);
-            }else if(a.pending!=null){
+            if(a.pending!=null){
                 if(parts[0]=="rust-scene"&&parts.Length==3){
                     a.scene=new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<NativeScene>(parts[2]);
                     a.pending.TrySetResult(true);
@@ -277,7 +301,7 @@ partial class Aura {
     void UnbindNative(Surface a){
         if(a.nativeVideo){Rust.aura_release(a.output,0);a.nativeVideo=false;}
         if(a.pending!=null)a.pending.TrySetCanceled();
-        if(a.token!=null&&!view.IsDisposed&&view.CoreWebView2!=null)
+        if(a.token!=null&&view!=null&&!view.IsDisposed&&view.CoreWebView2!=null)
             view.CoreWebView2.ExecuteScriptAsync("nativeStop('"+a.token+"')");
         a.token=null;a.pending=null;a.scene=null;
         string file=a.moviePath;a.moviePath=null;

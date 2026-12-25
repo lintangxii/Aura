@@ -18,9 +18,11 @@ Name your scene and Save. Saving an existing scene updates it. Use Library →
 Save a copy before editing to preserve the original. Save before switching
 pages. There is no undo or autosave. Apply wallpaper does not save a library
 entry. Pick each display separately and apply a scene to it. To pause or
-stop a particular display, select it in Settings. Minimize Aura to keep
-wallpapers running. Double-click the tray icon to restore Aura. Its pause
-and stop actions affect all monitors. Closing the main window exits Aura.
+stop a particular display, select it in Settings. With a wallpaper running, minimize or close the
+editor to release it and keep your wallpapers running. Double-click the
+tray icon or launch Aura again to restore the editor. Pause and stop
+actions in the tray affect all monitors. Save before choosing Exit Aura
+from the tray. Unsaved edits stay in memory only until you quit.
 
 IMPORT
 Drop one file onto the window or choose Import. Formats include self-contained

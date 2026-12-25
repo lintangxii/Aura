@@ -23,7 +23,7 @@ try {
             $env:TEMP=Join-Path $oldTemp ('AuraNative-'+[guid]::NewGuid())
             New-Item -Type Directory $env:TEMP | Out-Null
             $env:TMP=$env:TEMP
-            $p=Start-Process .\Aura.exe -ArgumentList '--check --startup --native-test' -WindowStyle Hidden -PassThru
+            $p=Start-Process .\Aura.exe -ArgumentList '--check --startup --native-test --editor-test' -WindowStyle Hidden -PassThru
             if (!$p.WaitForExit(90000)) { Stop-Process -InputObject $p;throw 'Native test timed out.' }
             $log="$env:TEMP\AuraTestView\native.log"
             if ($p.ExitCode -or !(Test-Path $log) -or !(Select-String -Quiet '^PASS native widgets' $log)) {

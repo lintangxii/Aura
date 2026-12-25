@@ -63,11 +63,7 @@ function useNative(scene,id,all=false){
 if(!wall&&window.auraNative){
  const {source}=await import('./video.js')
  const active=new Map(),transfers=new Map()
- async function refresh(token,s){
- await weather(s)
- if(active.get(token)===s)send('rust-weather '+token+' '+s.weatherText)
- }
- setInterval(()=>active.forEach((s,token)=>refresh(token,s)),1800000)
+
  window.nativeStop=token=>{active.delete(token);transfers.delete(token)}
  window.nativePrepare=async(id,token,width,height)=>{
  try{
@@ -79,10 +75,9 @@ if(!wall&&window.auraNative){
  if(!blob.size||blob.size>268435456)throw Error('Unsupported file size')
  const key=JSON.stringify([s.bg,blob.size,localStorage.video30,localStorage.videoScale,
  localStorage.videoShare==='off'?id:null])
- const {widgets,note,ink,autoPause,clock12,weatherText}=s
+ const {widgets,note,ink,autoPause,clock12,weatherText,city}=s
  transfers.set(token,blob)
- send('rust-scene '+token+' '+JSON.stringify({key,bytes:blob.size,widgets,note,ink,autoPause,clock12,weatherText}))
- if(widgets.some(w=>w.type==='Weather'))refresh(token,s)
+ send('rust-scene '+token+' '+JSON.stringify({key,bytes:blob.size,widgets,note,ink,autoPause,clock12,weatherText,city}))
  }catch{window.nativeStop(token);send('rust-failed '+token)}
  }
  window.nativeCopied=token=>transfers.delete(token)
@@ -833,7 +828,11 @@ bridge.addEventListener('message',e=>{
  if(m.startsWith('spotify ')){spotifyStatus=m.slice(8);if(page==='Settings')draw();toast('Spotify · '+spotifyStatus);return}
  if(m.startsWith('apps ')){apps=m.slice(5);stats.apps=apps;if($('#dockNames'))$('#dockNames').textContent=apps;return}
  if(statsMessage(m)){if($('#peak'))$('#peak').value=stats.peak;return}
- if(m==='stop-all'){displays.forEach((_,i)=>localStorage['stopped'+i]='yes');return}
+ if(m==='stop-all'){
+ queue=[];bootSelect=false
+ for(const key of Object.keys(localStorage))if(/^live\d+$/.test(key))localStorage['stopped'+key.slice(4)]='yes'
+ send('stopped-all');return
+ }
  if(m.startsWith('screens ')){
  let [,data,enabled,mode]=m.split(' ')
  displays=data.split(',');boot=enabled==='yes';draw()
@@ -893,7 +892,20 @@ else{
  delete localStorage['pending'+i]
  }
  }
- await navigate('Home',state);send('ready')
+ const resume=window.auraResume
+ if(resume){
+ monitor=resume.monitor
+ applied=savedFor()
+ }
+ window.auraDraft=()=>batch||queue.length||bootSelect||status==='loading'?null:
+ ({monitor,state,page,panel,widgetIndex,at,playing,search,folder,favorites,allScreens})
+ await navigate(resume?.page||'Home',resume?.state||state)
+ if(resume){
+ ({panel,widgetIndex,at,playing,search,folder,favorites,allScreens}=resume)
+ draw();E.pause(!playing)
+ delete window.auraResume
+ }
+ send('ready')
 }
 if(test||wall)window.auraFrames=0
 if(window.auraBenchmark)window.auraStyle=(shading,outline)=>{
