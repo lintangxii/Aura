@@ -1,5 +1,4 @@
 using System;
-using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -12,8 +11,9 @@ partial class Aura {
     // handles are accepted from web content.
     static class Rust {
         const string Dll="aura_video.dll";
-        [DllImport(Dll)] internal static extern IntPtr aura_attach(IntPtr hwnd,int width,int height);
-        [DllImport(Dll)] internal static extern int aura_commit();
+        [DllImport(Dll)] internal static extern int aura_attach(IntPtr hwnd,int width,int height);
+        [DllImport(Dll)] internal static extern int aura_widget_count(IntPtr hwnd);
+        [DllImport(Dll,CharSet=CharSet.Unicode,ExactSpelling=true)] internal static extern int aura_widget(IntPtr hwnd,UIntPtr slot,int kind,float x,float y,float size,float opacity,uint color,string text,float value);
         [DllImport(Dll,CharSet=CharSet.Unicode,ExactSpelling=true)] internal static extern int aura_bind(IntPtr hwnd,string uri);
         [DllImport(Dll)] internal static extern int aura_tick();
         [DllImport(Dll)] internal static extern int aura_trim();
@@ -31,23 +31,13 @@ partial class Aura {
             await Task.Delay(100);
         }
         var screens=surfaces.Values.ToArray();
-        Require(screens.Length==count&&screens.All(a=>a.nativeVideo&&Rust.aura_frames(a.output)>3),"Native playback failed");
+        Require(screens.Length==count&&screens.All(a=>a.nativeVideo&&Rust.aura_frames(a.output)>3),"Native playback failed "+string.Join(",",screens.Select(a=>a.Awake+"/"+Rust.aura_frames(a.output))));
         foreach(var a in screens){
-            Require(await a.Core.ExecuteScriptAsync("document.querySelectorAll('#overlay .badge').length")=="1","Widget missing");
-            using(var image=new MemoryStream()){
-                await a.Core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,image);
-                image.Position=0;
-                using(var bitmap=new Bitmap(image)){
-                    int opaque=0,clear=0;
-                    for(int y=0;y<bitmap.Height;y+=5)for(int x=0;x<bitmap.Width;x+=5){
-                        if(bitmap.GetPixel(x,y).A>0)opaque++;else clear++;
-                    }
-                    NativeLog("Widget pixels "+opaque+" clear "+clear);
-                    Require(opaque>0&&clear>opaque,"Widget overlay obscures video");
-                }
-            }
+            Require(a.live==null&&a.desk.Controls.Count==0,"Unexpected browser on native surface");
+            Require(Rust.aura_widget_count(a.output)==1,"Missing native calendar");
         }
         if(count==2){
+            Require(screens[0].moviePath==screens[1].moviePath,"Identical video not shared");
             screens[0].paused=true;Sync(screens[0]);
             ulong still=Rust.aura_frames(screens[0].output),moving=Rust.aura_frames(screens[1].output);
             await Task.Delay(1200);
@@ -61,101 +51,153 @@ partial class Aura {
         SetManualGame(false);
         await Task.Delay(3000);
         for(int i=0;i<count;i++)Require(screens[i].nativeVideo&&Rust.aura_frames(screens[i].output)>before[i],"Resume failed");
-        // A different playback speed must hand back to the original player.
-        await view.CoreWebView2.ExecuteScriptAsync("localStorage.pending0=JSON.stringify({...JSON.parse(localStorage.live0),speed:1.25})");
-        surfaces[0].Core.PostWebMessageAsString("reload");
-        await Task.Delay(1800);
-        Require(!surfaces[0].nativeVideo&&await surfaces[0].Core.ExecuteScriptAsync("document.querySelector('video').currentTime>0")=="true","Browser fallback failed");
-        NativeLog("PASS overlay, independent pause, gaming, resume and fallback");
+        await view.CoreWebView2.ExecuteScriptAsync("localStorage.videoShare='off';localStorage.pending0=JSON.stringify({...JSON.parse(localStorage.live0),widgets: ['Analog','Visualizer','Clock','Music','Notes','Weather','System','Calendar'].map((type,i)=>({type,x:50,y:10+i*10,size:100,opacity:95}))})");
+        await Apply(0);
+        await Task.Delay(1200);
+        Require(Rust.aura_widget_count(surfaces[0].output)==8&&Rust.aura_frames(surfaces[0].output)>0,"Native widget reload failed");
+        if(count==2){
+            Require(surfaces[0].moviePath!=surfaces[1].moviePath,"Independent decoder requested");
+            var frames=Rust.aura_frames(surfaces[1].output);
+            Remove(0);
+            await Task.Delay(750);
+            Require(Rust.aura_frames(surfaces[1].output)>frames,"Removing a screen stalled the other video");
+        }
+        NativeLog("PASS native widgets, independent pause, gaming, resume and reload");
     }
     int pauseGeneration;
-    string moviePath,movieKey;
-    bool nativeDisabled;
     void NativeLog(string message){
         if(check||test)File.AppendAllText(Path.Combine(testPath,"native.log"),message+Environment.NewLine);
         else System.Diagnostics.Trace.WriteLine(message);
     }
-    async Task<bool> AttachNative(Surface a){
-        if(nativeDisabled||test||!rustOptIn||
-            !File.Exists(Path.Combine(root,"aura_video.dll")))return false;
-        try{
-            var h=a.desk.Handle;
-            var visual=Rust.aura_attach(h,a.bounds.Width,a.bounds.Height);
-            if(visual==zero)throw new InvalidOperationException("DirectComposition unavailable");
-            a.output=h;
-            var controller=await env.CreateCoreWebView2CompositionControllerAsync(h);
-            if(a.desk.IsDisposed){controller.Close();return false;}
-            a.overlay=controller;
-            controller.Bounds=new Rectangle(Point.Empty,a.bounds.Size);
-            controller.DefaultBackgroundColor=Color.Transparent;
-            controller.RootVisualTarget=Marshal.GetObjectForIUnknown(visual);
-            controller.IsVisible=true;
-            Marshal.ThrowExceptionForHR(Rust.aura_commit());
-            videoTimer.Tick-=VideoTick;
-            videoTimer.Tick+=VideoTick;
-            NativeLog("Composition ready "+a.bounds.Size);
-            return true;
-        }catch(Exception e){
-            NativeLog(e.ToString());nativeDisabled=true;
-            if(a.overlay!=null){a.overlay.Close();a.overlay=null;}
-            if(a.output!=zero){Rust.aura_release(a.output,1);a.output=zero;}
-            return false;
+    class Widget {
+        public string type {get;set;}
+        public float x {get;set;}
+        public float y {get;set;}
+        public float size {get;set;}
+        public float opacity {get;set;}
+        public string last;
+        public float value;
+    }
+    class NativeScene {
+        public Widget[] widgets {get;set;}
+        public string note {get;set;}
+        public string weatherText {get;set;}
+        public string ink {get;set;}
+        public string key {get;set;}
+        public int bytes {get;set;}
+        public bool clock12 {get;set;}
+        public bool autoPause {get;set;}
+        public string system="CPU  –  RAM  –";
+        public int minute=-1;
+    }
+    void DrawWidgets(Surface a,float level,bool sample){
+        var s=a.scene;
+        var now=DateTime.Now;
+        s.minute=now.Minute;
+        int slot=0;
+        uint color;
+        if(!uint.TryParse((s.ink??"").TrimStart('#'),System.Globalization.NumberStyles.HexNumber,null,out color))color=0xffffff;
+        foreach(var w in s.widgets){
+            string text="";
+            int kind=0;
+            float value=0;
+            switch(w.type){
+                case "Calendar":text=now.ToString("dddd, MMM d");break;
+                case "Clock":kind=1;text=now.ToString(s.clock12?"hh:mm tt":"HH:mm");break;
+                case "Weather":text=string.IsNullOrEmpty(s.weatherText)?"Weather unavailable":s.weatherText;break;
+                case "System":text=s.system;break;
+                case "Notes":text=string.IsNullOrEmpty(s.note)?"My note":s.note;break;
+                case "Music":text="♫  "+(string.IsNullOrEmpty(title)?"No media playing":title);break;
+                case "Analog":kind=2;value=(now.Hour%12)*60+now.Minute;break;
+                case "Visualizer":kind=3;value=level;break;
+                default:continue;
+            }
+            if(w.last==null||(kind==3?sample:w.last!=text||w.value!=value)){
+                int hr=Rust.aura_widget(a.output,(UIntPtr)slot,kind,w.x,w.y,w.size,w.opacity,color,text,value);
+                if(hr<0){
+                    if(a.loading)Marshal.ThrowExceptionForHR(hr);
+                    NativeLog("Widget drawing failed "+hr);return;
+                }
+                w.last=text;w.value=value;
+            }
+            slot++;
         }
     }
-    async Task InitNativeVideo(Surface a){
-        var web=a.Core;
-        var bounds=Screens.Select(s=>s.Bounds).OrderByDescending(b=>b.Width*b.Height).First();
-        await web.AddScriptToExecuteOnDocumentCreatedAsync("window.auraNative=["+bounds.Width+","+bounds.Height+"]");
-        CoreWebView2SharedBuffer pending=null;
-        string token=null,key=null;
-        Action cancel=()=>{if(pending!=null){pending.Dispose();pending=null;}};
-        a.live.Disposed+=delegate{cancel();};
-        web.WebMessageReceived+=(sender,e)=>{
-            if(!e.Source.StartsWith("https://aura.local/index.html?wall#")||a.output==zero)return;
-            string msg=e.TryGetWebMessageAsString();
-            if(!msg.StartsWith("rust-"))return;
-            try{
-                var args=msg.Split(' ');
-                if(msg=="rust-stop"){cancel();UnbindNative(a);return;}
-                if(nativeDisabled)throw new InvalidOperationException("Fallback");
-                if(args[0]=="rust-start"){
-                    int size;Guid guid;
-                    if(args.Length!=4||!Guid.TryParse(args[1],out guid)||args[3].Length>512||
-                       !int.TryParse(args[2],out size)||size<1||size>268435456)throw new InvalidDataException();
-                    cancel();token=args[1];key=args[3];
-                    if(moviePath!=null&&movieKey==key){BindNative(a);return;}
-                    if(moviePath!=null)throw new InvalidOperationException("Different video");
-                    pending=env.CreateSharedBuffer((ulong)size);
-                    web.PostSharedBufferToScript(pending,CoreWebView2SharedBufferAccess.ReadWrite,"\"rust "+token+"\"");
-                }else if(msg=="rust-ready "+token&&pending!=null){
-                    if(moviePath==null){
-                        string path=Path.Combine(Path.GetTempPath(),"AuraRust-"+Guid.NewGuid().ToString("N")+".mp4");
-                        using(var file=new FileStream(path,FileMode.CreateNew)){
-                            moviePath=path;movieKey=key;
-                            using(var stream=pending.OpenStream())stream.CopyTo(file);
-                        }
-                    }
-                    cancel();
-                    if(key!=movieKey)throw new InvalidOperationException("Different video");
-                    BindNative(a);
-                }
-            }catch(Exception ex){
-                cancel();NativeLog(ex.Message);UnbindNative(a);
-                web.PostWebMessageAsString("rust-error");
+    void NativeMessage(string msg){
+        var parts=msg.Split(new[]{' '},3);
+        if(parts.Length<2)return;
+        var a=surfaces.Values.FirstOrDefault(s=>s.token==parts[1]);
+        if(a==null)return;
+        try{
+            if(parts[0]=="rust-weather"&&parts.Length==3&&a.scene!=null){
+                a.scene.weatherText=parts[2];
+                if(a.Awake)DrawWidgets(a,0,false);
+            }else if(a.pending!=null){
+                if(parts[0]=="rust-scene"&&parts.Length==3){
+                    a.scene=new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<NativeScene>(parts[2]);
+                    a.pending.TrySetResult(true);
+                }else if(parts[0]=="rust-ready")a.pending.TrySetResult(true);
+                else if(parts[0]=="rust-failed")a.pending.TrySetResult(false);
             }
-        };
+        }catch(Exception ex){if(a.pending!=null)a.pending.TrySetException(ex);}
     }
-    void BindNative(Surface a){
-        Marshal.ThrowExceptionForHR(Rust.aura_bind(a.output,new Uri(moviePath).AbsoluteUri));
-        a.nativeVideo=true;
-        NativePlayback(a);
-        NativeLog("Bound "+a.bounds.Size);
+    static async Task WaitNative(Surface a){
+        var ready=a.pending.Task;
+        if(await Task.WhenAny(ready,Task.Delay(135000))!=ready)throw new TimeoutException("Editor did not supply the video.");
+        if(!await ready)throw new InvalidOperationException("Rust mode needs a muted cover video up to 256 MiB at normal speed without effects. Launch Aura without --rust-video for other scenes.");
+        a.pending=null;
+    }
+    readonly System.Threading.SemaphoreSlim transfer=new System.Threading.SemaphoreSlim(1,1);
+    async Task LoadNative(int id,Surface a){
+        a.loading=true;
+        UnbindNative(a);
+        await transfer.WaitAsync();
+        try{
+            if(a.desk.IsDisposed)return;
+            var web=view.CoreWebView2;
+            var b=Screens.Select(sc=>sc.Bounds).OrderByDescending(rect=>rect.Width*rect.Height).First();
+            a.token=Guid.NewGuid().ToString("N");
+            a.pending=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            await web.ExecuteScriptAsync("void nativePrepare("+id+",'"+a.token+"',"+b.Width+","+b.Height+")");
+            if(a.desk.IsDisposed)return;
+            await WaitNative(a);
+            var s=a.scene;
+            if(s==null||s.bytes<=0||s.bytes>268435456||s.widgets==null||s.widgets.Length>32)throw new InvalidDataException();
+            var shared=surfaces.Values.FirstOrDefault(other=>other.nativeVideo&&other.scene.key==s.key);
+            if(shared!=null){
+                a.moviePath=shared.moviePath;
+                await web.ExecuteScriptAsync("nativeCopied('"+a.token+"')");
+                if(a.desk.IsDisposed)return;
+            }else{
+                using(var buffer=env.CreateSharedBuffer((ulong)s.bytes)){
+                    a.pending=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    web.PostSharedBufferToScript(buffer,CoreWebView2SharedBufferAccess.ReadWrite,"\"rust "+a.token+"\"");
+                    await WaitNative(a);
+                    if(a.desk.IsDisposed)return;
+                    a.moviePath=Path.Combine(Path.GetTempPath(),"AuraRust-"+Guid.NewGuid().ToString("N")+".mp4");
+                    using(var file=new FileStream(a.moviePath,FileMode.CreateNew))
+                    using(var stream=buffer.OpenStream())stream.CopyTo(file);
+                }
+            }
+            Marshal.ThrowExceptionForHR(Rust.aura_bind(a.output,new Uri(a.moviePath).AbsoluteUri));
+            a.nativeVideo=true;a.paused=false;a.autoPause=s.autoPause;
+            a.metrics=s.widgets.Any(w=>w.type=="System");
+            a.music=s.widgets.Any(w=>w.type=="Music");
+            a.audio=s.widgets.Any(w=>w.type=="Visualizer");
+            var dock=s.widgets.FirstOrDefault(w=>w.type=="Launcher");
+            DockAt(a,dock==null?-1:(int)Math.Round(dock.x),dock==null?-1:(int)Math.Round(dock.y));
+            DrawWidgets(a,0,false);
+            a.loading=false;
+            tray.Visible=true;timer.Start();CheckForeground();Sync(a);ScreenApplied(a);Status();
+            NativeLog("Bound "+a.bounds.Size+" badges "+Rust.aura_widget_count(a.output));
+        }finally{transfer.Release();}
     }
     async void NativePlayback(Surface a){
+        if(a.Awake)DrawWidgets(a,0,false);
         Rust.aura_awake(a.output,a.paused||a.sleeping?0:1);
         videoTimer.Start();
         int generation=++pauseGeneration;
-        if(!saveMemory||surfaces.Values.Any(s=>s.nativeVideo&&!s.paused&&!s.sleeping))return;
+        if(!saveMemory||!surfaces.Values.Any(s=>s.nativeVideo&&(s.paused||s.sleeping)))return;
         await Task.Delay(2500);
         if(!IsDisposed&&generation==pauseGeneration&&saveMemory&&surfaces.Values.Any(s=>s.nativeVideo)){
             Rust.aura_trim();
@@ -165,28 +207,27 @@ partial class Aura {
     void VideoTick(object sender,EventArgs args){
         int result=Rust.aura_tick();
         if(result<0){
-            NativeLog("Native playback failed "+result.ToString("X"));nativeDisabled=true;
-            foreach(var a in surfaces.Values.Where(s=>s.nativeVideo).ToArray()){
-                UnbindNative(a);a.Core.PostWebMessageAsString("rust-error");
-            }
+            NativeLog("Native playback failed "+result.ToString("X"));
+            foreach(var id in surfaces.Where(pair=>pair.Value.nativeVideo).Select(pair=>pair.Key).ToArray())Remove(id);
+            Fail("Native video playback failed. Restart Aura without --rust-video for compatibility.");
         }
         if(!surfaces.Values.Any(a=>a.nativeVideo&&!a.sleeping&&!a.paused))videoTimer.Stop();
     }
     void UnbindNative(Surface a){
         if(a.nativeVideo){Rust.aura_release(a.output,0);a.nativeVideo=false;}
-        if(!surfaces.Values.Any(s=>s.nativeVideo)){
-            videoTimer.Stop();
-            if(moviePath!=null){
-                try{File.Delete(moviePath);}catch(IOException){}catch(UnauthorizedAccessException){}
-                movieKey=moviePath=null;
-            }
+        if(a.pending!=null)a.pending.TrySetCanceled();
+        if(a.token!=null&&!view.IsDisposed&&view.CoreWebView2!=null)
+            view.CoreWebView2.ExecuteScriptAsync("nativeStop('"+a.token+"')");
+        a.token=null;a.pending=null;a.scene=null;
+        string file=a.moviePath;a.moviePath=null;
+        if(file!=null&&!surfaces.Values.Any(s=>s.moviePath==file)){
+            try{File.Delete(file);}catch(IOException){}catch(UnauthorizedAccessException){}
         }
+        if(!surfaces.Values.Any(s=>s.nativeVideo))videoTimer.Stop();
     }
     void CloseNative(Surface a){
         if(a.output==zero)return;
         UnbindNative(a);
-        if(a.overlay!=null){a.overlay.RootVisualTarget=null;a.overlay.Close();a.overlay=null;}
-        a.live.Dispose();
         Rust.aura_release(a.output,1);a.output=zero;
     }
 }

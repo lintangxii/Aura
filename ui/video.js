@@ -53,7 +53,7 @@ function convert(file,width,height,limit){
  queue=task.then(()=>{},()=>{})
  return task
 }
-async function source(s,asset,w,h){
+export async function source(s,asset,w,h){
  const original=await asset(s.bg)
  if(!original)throw Error('Scene asset not found.')
  const limit=cap(),scale=on('videoScale')
@@ -95,46 +95,7 @@ function paint(frame,w,h){
  mirror.getContext('2d',{alpha:false}).drawImage(frame,0,0,width,height)
  mirror.hidden=false
 }
-// The wallpaper WebView remains a transparent widget layer. Keep unsupported
-// scenes on the original player so their audio and effects are preserved.
-function eligible(p){
- const s=p.s
- return window.auraNative&&!p.skipNative&&on('videoShare')&&!s.volume&&s.speed===1&&
- s.fit==='cover'&&!s.model&&!s.layer&&!s.parallax&&!s.reactive&&!s.dayNight&&
- !s.blur&&!s.hue&&s.bright===100&&s.saturation===100
-}
-function releaseNative(p){
- if(!p.native)return
- bridge.postMessage('rust-stop')
- document.body.classList.remove('rust-video')
- p.native=null
-}
-function fallback(p){
- if(!p||p!==session||!p.native)return
- releaseNative(p);p.skipNative=true;p.role='paused'
- if(!p.sleeping)start(p).catch(console.warn)
-}
-if(window.auraNative){
- bridge.addEventListener('message',e=>{if(e.data==='rust-error')fallback(session)})
- bridge.addEventListener('sharedbufferreceived',async e=>{
- if(!e.additionalData?.startsWith('rust '))return
- const bytes=e.getBuffer(),p=session,n=p?.native
- try{
- if(!n||e.additionalData!=='rust '+n.token)return
- const target=new Uint8Array(bytes),reader=n.blob.stream().getReader()
- let offset=0
- while(true){
- const {done,value}=await reader.read()
- if(done||p.native!==n)break
- target.set(value,offset);offset+=value.length
- }
- if(p.native===n)bridge.postMessage('rust-ready '+n.token)
- }catch{if(n&&p.native===n)fallback(p)}
- finally{bridge.releaseBuffer(bytes)}
- })
-}
 function stop(p){
- releaseNative(p)
  ++serial
  clearInterval(p.watch)
  if(p.ticket)video.cancelVideoFrameCallback(p.ticket)
@@ -169,18 +130,6 @@ async function start(p,solo=false){
  const w=Math.round(innerWidth*devicePixelRatio),h=Math.round(innerHeight*devicePixelRatio)
  const share=!solo&&on('videoShare')&&!s.volume&&window.opener&&video.requestVideoFrameCallback
  p.role='starting'
- if(eligible(p)){
- const blob=await source(s,asset,...window.auraNative)
- if(!valid())return
- if(blob.size>0&&blob.size<=256*1024*1024){
- const token=crypto.randomUUID()
- p.native={blob,token};p.role='native'
- document.body.classList.add('rust-video')
- const key=encodeURIComponent(JSON.stringify([s.bg,blob.size,cap(),on('videoScale')]))
- bridge.postMessage(['rust-start',token,blob.size,key].join(' '))
- return
- }
- }
  if(share){
  const hub=window.opener.auraStreams??=new Map()
  const name=[s.bg,s.speed,cap(),on('videoScale')].join(':')
@@ -256,7 +205,6 @@ export function sync(sleeping){
  return false
  }
  session.sleeping=sleeping
- if(session.native)return true
  if(sleeping&&session.role!=='paused')stop(session)
  else if(!sleeping&&session.role==='paused')start(session).catch(console.warn)
  return true

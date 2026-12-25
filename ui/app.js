@@ -40,8 +40,7 @@ function features(){
  const types=state.widgets.map(a=>a.type)
  send('features '+(state.follow||state.parallax||state.tracking&&/\.vrm$/i.test(state.modelName)?'pointer ':'')+(state.reactive||types.includes('Visualizer')?'audio ':'')+(types.includes('Music')?'music ':'')+(types.includes('System')?'metrics ':'')+(state.autoPause?'':'always'))
 }
-async function weather(){
- let a=state
+async function weather(a=state){
  if(!a.city||!a.widgets.some(w=>w.type==='Weather'))return
  try{
  const geo=await (await fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&name='+encodeURIComponent(a.city))).json()
@@ -51,6 +50,56 @@ async function weather(){
  }catch{a.weatherText='Weather unavailable'}
 }
 setInterval(weather,1800000)
+function nativeCompatible(scene){
+ const s={...defaults,...scene}
+ return s.video&&!s.volume&&s.speed===1&&s.fit==='cover'&&!s.model&&!s.layer&&!s.parallax&&
+ !s.reactive&&!s.dayNight&&!s.blur&&!s.hue&&s.bright===100&&s.saturation===100&&
+ s.fx==='None'&&!s.keys?.length
+}
+function rejectNative(scene){
+ if(!window.auraNative||nativeCompatible(scene))return false
+ toast('Use a muted cover video at normal speed without effects, or launch Aura without --rust-video.')
+ return true
+}
+if(!wall&&window.auraNative){
+ const {source}=await import('./video.js')
+ const active=new Map(),transfers=new Map()
+ async function refresh(token,s){
+ await weather(s)
+ if(active.get(token)===s)send('rust-weather '+token+' '+s.weatherText)
+ }
+ setInterval(()=>active.forEach((s,token)=>refresh(token,s)),1800000)
+ window.nativeStop=token=>{active.delete(token);transfers.delete(token)}
+ window.nativePrepare=async(id,token,width,height)=>{
+ try{
+ const s={...defaults,...JSON.parse(localStorage['pending'+id]||localStorage['live'+id]||'null')}
+ if(!nativeCompatible(s))throw Error('Unsupported scene')
+ active.set(token,s)
+ const blob=await source(s,E.asset,width,height)
+ if(active.get(token)!==s)return
+ if(!blob.size||blob.size>268435456)throw Error('Unsupported file size')
+ const key=JSON.stringify([s.bg,blob.size,localStorage.video30,localStorage.videoScale,
+ localStorage.videoShare==='off'?id:null])
+ const {widgets,note,ink,autoPause,clock12,weatherText}=s
+ transfers.set(token,blob)
+ send('rust-scene '+token+' '+JSON.stringify({key,bytes:blob.size,widgets,note,ink,autoPause,clock12,weatherText}))
+ if(widgets.some(w=>w.type==='Weather'))refresh(token,s)
+ }catch{window.nativeStop(token);send('rust-failed '+token)}
+ }
+ window.nativeCopied=token=>transfers.delete(token)
+ bridge.addEventListener('sharedbufferreceived',async event=>{
+ if(!event.additionalData?.startsWith('rust '))return
+ const token=event.additionalData.slice(5),bytes=event.getBuffer()
+ try{
+ const blob=transfers.get(token),target=new Uint8Array(bytes)
+ let offset=0
+ for await(const data of blob.stream()){target.set(data,offset);offset+=data.length}
+ if(offset!==target.length)throw Error()
+ send('rust-ready '+token)
+ }catch{send('rust-failed '+token)}
+ finally{bridge.releaseBuffer(bytes);transfers.delete(token)}
+ })
+}
 function color(k,label){return '<label>'+label+' <input type="color" data-key="'+k+'" value="'+esc(state[k])+'"></label>'}
 function widgetControls(){
  let a=state.widgets[widgetIndex]
@@ -297,6 +346,7 @@ function content(){
 }
 let allScreens=false,batch=null
 function applyEverywhere(){
+ if(rejectNative(state))return
  if(!ready)return toast('Load a valid scene first.')
  if(batch||status==='loading'||bootSelect||queue.length)return toast('Please wait for the current wallpaper.')
  batch={scene:JSON.stringify(state),index:0,count:displays.length,failed:[]}
@@ -335,6 +385,10 @@ function finishScreen(i,ok){
  applyNextScreen()
 }
 async function applyScene(a){
+ if(rejectNative(a)){
+ if(queue.length){monitor=queue.shift();bootSelect=true;send('select '+monitor)}
+ return
+ }
  if(status==='loading')return toast('Applying…')
  status='loading';localStorage['pending'+monitor]=JSON.stringify(a);send('apply')
  toast('Applying to '+liveLabel()+'…')

@@ -11,30 +11,31 @@ Exit other copies of Aura before launching the preview. The flag uses the normal
 
 ## Scope
 
-- The Rust DLL runs inside Aura. Media Foundation decodes one muted video at normal speed. Direct3D 11 presents the same frame to independent DirectComposition swap chains, cropping to cover each display and letting Windows upscale smaller frames.
-- A transparent WebView2 layer keeps the existing widgets and effects. The editor, game detection, monitor selection and idle policy stay in the Windows host.
-- The first eligible shared library video uses the native player. Keep sharing enabled. The browser handles unrelated videos, files over 256 MiB, custom playback speeds, audio, unsupported filters, models, image layers, parallax and unsupported codecs. The existing resolution and frame-rate preferences apply before native playback.
-- The host writes a private temporary playback copy from the library blob and removes it when the final output detaches. An abnormal process exit can leave a temporary copy behind.
-- The host stops the video timer when all outputs sleep. With memory saving enabled, it releases the decoder after 2.5 seconds, keeps the last displayed frame, then reopens and seeks on wake. Native initialization or playback failure falls back to WebView2.
-- Only the WinForms UI thread may call the DLL. Each native output owns a composition target and two visuals. The host releases the WebView2 controller before detaching the native output.
+- WebView2 runs the editor and owns the local asset library. It supplies the selected video and widget settings over a shared buffer and a small scene message. A native wallpaper window has no browser control, composition controller or HTML overlay.
+- Media Foundation decodes muted, normal-speed cover videos. Matching screens share a decoder unless video sharing is disabled. Separate videos can run independently. Direct3D 11 submits frames to per-display DirectComposition swap chains. The existing video scaling and 30 FPS conversion preferences apply before transfer.
+- Rust uses Direct2D and DirectWrite to draw Clock, Analog, Calendar, System, Notes, Music, Visualizer and Weather. Each widget has a small transparent composition surface. The host sends updates when displayed values change, plus audio samples for the visualizer. Weather uses the editor's existing Open-Meteo lookup. The interactive launcher remains a native Windows dock.
+- Use videos up to 256 MiB supported by Windows Media Foundation. For audio playback, custom speeds, effects, layered scenes, models, slideshows or other backgrounds, start the regular player without `--rust-video`. Native mode does not create a browser fallback.
+- The host creates a temporary video copy and removes it when its last output detaches. An abnormal exit can leave a copy behind. Only the UI thread calls the DLL.
+- When all displays sleep, the video timer stops. With memory saving enabled the decoder is released after 2.5 seconds. The last frame stays onscreen until playback resumes.
 
 ## Checks
 
-`build-rust.ps1 -Test` runs the crop tests and a hidden integration test on up to two displays using the bundled synthetic video. It checks frame counters, transparent widget pixels, independent pause, Gaming mode, resume and fallback on a speed change. The standard `--test --gaming-test` suite covers the original renderer separately.
+`build-rust.ps1 -Test` checks cover cropping and reads back synthetic GPU pixels to verify foreground, transparency and rounded corners. A hidden integration test on up to two displays checks native windows without browser controls, independent pause, Gaming mode, resume and a scene reload with all eight widget types. Run the standard `--test --gaming-test` suite separately for the compatibility player.
 
-## Desktop benchmark
+## Two-display comparison with 0.4.5
 
-Two 16:9 outputs at 2560×1440 and 1920×1080, one 1080p video at approximately 30 FPS, three widgets per screen. Compared with commit `c7d3637` using offscreen wallpaper windows and the same profile snapshot. Six active samples per renderer, about 14 seconds each, in two passes with reversed order. Five paused samples per renderer included a separate continuous 30-second manual Gaming mode check. No game FPS is implied.
+Hidden test windows at 2560×1440 and 1920×1080 used the same saved 1080p video and three widgets per display. Two passes reversed the order of the renderers. Each version had six active samples of about 14 seconds and two manual Gaming mode samples of about 9 seconds. Automatic game detection and window coverage were isolated so unrelated activity could not pause either run.
 
-| Median | 0.4.5 | Rust preview |
+| Median | 0.4.5 | Native video and widgets |
 | --- | ---: | ---: |
-| Total CPU share | 1.58% | 1.56% |
-| GPU 3D engine | 1.54% | 1.39% |
-| GPU video decode | 1.49% | 1.23% |
-| Private memory | 466 MiB | 448 MiB |
-| Summed working sets | 548 MiB | 548 MiB |
-| Frames/s per output | 30.02 | 29.69 |
-| Paused CPU | 0.13% | 0.12% |
-| Paused private memory | 410 MiB | 409 MiB |
+| Total CPU share | 1.85% | 0.60% |
+| GPU 3D engine | 1.57% | 0.99% |
+| GPU video decode | 1.24% | 1.20% |
+| Private memory | 457 MiB | 316 MiB |
+| Summed working sets | 536 MiB | 332 MiB |
+| 1440p frames/s | 29.98 | 29.72 |
+| 1080p frames/s | 30.00 | 29.72 |
+| Gaming mode CPU | 0.79% | 0.58% |
+| Gaming mode private memory | 447 MiB | 293 MiB |
 
-CPU and memory include Aura and its WebView2 processes. CPU varied by pass. GPU values are Windows per-engine counters and should not be added together. Frame counts use browser playback and mirror counters or native swap chain submissions. These are different counters, not a measurement of physical scanout. Keep the renderer opt-in until more hardware, refresh rates and video formats have been tested.
+CPU and memory include Aura and its WebView2 processes. CPU ranged from 1.48–3.28% for 0.4.5 and 0.54–0.79% for the native preview. Summed working sets can count shared pages multiple times. Windows GPU engine counters overlap and should be read separately. Frame rates use browser playback and mirror counters or native swap chain submissions. Both displays stopped advancing in Gaming mode and resumed afterward. These measurements exclude physical scanout and game FPS. Results may vary with hardware and foreground activity.

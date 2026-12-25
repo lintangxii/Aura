@@ -50,7 +50,7 @@ partial class Aura {
         web.NavigationStarting+=delegate{if(buffer!=null){buffer.Dispose();buffer=null;}};
         owner.Disposed+=delegate{closed=true;if(buffer!=null){buffer.Dispose();buffer=null;}};
         web.WebMessageReceived+=async(sender,e)=>{
-            if(closed||busy||!e.Source.StartsWith("https://aura.local/index.html?wall#"))return;
+            if(closed||busy||!(e.Source.StartsWith("https://aura.local/index.html?wall#")||rustOptIn&&e.Source=="https://aura.local/index.html"))return;
             string msg=e.TryGetWebMessageAsString();
             if(!msg.StartsWith("video-"))return;
             var args=msg.Split(' ');

@@ -1,9 +1,9 @@
 //! Aura's experimental frame-server backend. The host makes every call on
 //! its WinForms UI thread. Media Foundation callbacks only signal atomics.
+mod widgets;
 use std::{
     cell::RefCell,
     collections::BTreeMap,
-    ffi::c_void,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -121,23 +121,28 @@ fn crop(w: u32, h: u32, dw: u32, dh: u32) -> MFVideoNormalizedRect {
 struct Output {
     _target: IDCompositionTarget,
     video: IDCompositionVisual,
-    _overlay: IDCompositionVisual,
+    overlay: IDCompositionVisual,
+    badges: Vec<widgets::Badge>,
     chain: Option<IDXGISwapChain1>,
     extent: (u32, u32),
     size: RECT,
-    bound: bool,
+    source: Option<String>,
     awake: bool,
     frames: u64,
 }
-struct Renderer {
+#[derive(Default)]
+struct Stream {
     movie: Option<Movie>,
-    url: Option<BSTR>,
     position: f64,
+}
+struct Renderer {
+    streams: BTreeMap<String, Stream>,
     outputs: BTreeMap<usize, Output>,
     manager: IMFDXGIDeviceManager,
     device: ID3D11Device,
     composition: IDCompositionDevice,
     factory: IDXGIFactory2,
+    paint: widgets::Paint,
 }
 impl Renderer {
     unsafe fn create() -> Result<Self> {
@@ -168,13 +173,12 @@ impl Renderer {
             composition,
             factory,
             manager,
-            movie: None,
-            url: None,
-            position: 0.,
+            paint: widgets::Paint::new()?,
+            streams: BTreeMap::new(),
             outputs: BTreeMap::new(),
         })
     }
-    unsafe fn attach(&mut self, id: usize, w: u32, h: u32) -> Result<*mut c_void> {
+    unsafe fn attach(&mut self, id: usize, w: u32, h: u32) -> Result<i32> {
         if id == 0 || w == 0 || h == 0 || self.outputs.contains_key(&id) {
             return Err(E_INVALIDARG.into());
         }
@@ -189,13 +193,14 @@ impl Renderer {
         root.AddVisual(&overlay, true, &video)?;
         target.SetRoot(&root)?;
         self.composition.Commit()?;
-        let ptr = overlay.as_raw();
+
         self.outputs.insert(
             id,
             Output {
                 _target: target,
                 video,
-                _overlay: overlay,
+                overlay,
+                badges: Vec::new(),
                 chain: None,
                 extent: (w, h),
                 size: RECT {
@@ -204,95 +209,95 @@ impl Renderer {
                     right: w as i32,
                     bottom: h as i32,
                 },
-                bound: false,
+                source: None,
                 awake: true,
                 frames: 0,
             },
         );
-        Ok(ptr)
+        Ok(1)
     }
     unsafe fn tick(&mut self) -> Result<()> {
-        let playing = self.outputs.values().any(|o| o.awake && o.bound);
-        if playing && self.movie.is_none() {
-            let mut movie = Movie::open(
-                &self.manager,
-                self.url.as_ref().ok_or_else(|| Error::from(E_FAIL))?,
-            )?;
-            movie.seek = self.position;
-            self.movie = Some(movie);
-        }
-        let Some(movie) = &mut self.movie else {
-            return Ok(());
-        };
-        if !playing {
-            if !movie.paused {
-                movie.engine.Pause()?;
-                movie.paused = true;
+        for (url, stream) in &mut self.streams {
+            let active = |o: &Output| o.awake && o.source.as_ref() == Some(url);
+            let playing = self.outputs.values().any(active);
+            if playing && stream.movie.is_none() {
+                let mut movie = Movie::open(&self.manager, &BSTR::from(url.as_str()))?;
+                movie.seek = stream.position;
+                stream.movie = Some(movie);
             }
-            return Ok(());
-        }
-        if movie.paused {
-            movie.engine.Play()?;
-            movie.paused = false;
-            movie.started = Instant::now();
-        }
-        if !movie.next()? {
-            return Ok(());
-        }
-        let (mut w, mut h) = (0, 0);
-        movie
-            .engine
-            .GetNativeVideoSize(Some(&mut w), Some(&mut h))?;
-        if w == 0 || h == 0 {
-            return Err(E_FAIL.into());
-        }
-        for o in self.outputs.values_mut().filter(|o| o.bound && o.awake) {
-            if o.chain.is_none() {
-                let (dw, dh) = o.extent;
-                // Upscale in the compositor rather than allocating oversized video buffers.
-                let factor = (w as f32 / dw as f32).min(h as f32 / dh as f32).min(1.);
-                let width = (dw as f32 * factor).round().max(1.) as u32;
-                let height = (dh as f32 * factor).round().max(1.) as u32;
-                let desc = DXGI_SWAP_CHAIN_DESC1 {
-                    Width: width,
-                    Height: height,
-                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    SampleDesc: DXGI_SAMPLE_DESC {
-                        Count: 1,
-                        Quality: 0,
-                    },
-                    BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                    BufferCount: 2,
-                    SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
-                    Scaling: DXGI_SCALING_STRETCH,
-                    AlphaMode: DXGI_ALPHA_MODE_IGNORE,
-                    ..Default::default()
-                };
-                let chain =
-                    self.factory
-                        .CreateSwapChainForComposition(&self.device, &desc, None)?;
-                let transform = DXGI_MATRIX_3X2_F {
-                    _11: dw as f32 / width as f32,
-                    _22: dh as f32 / height as f32,
-                    ..Default::default()
-                };
-                chain
-                    .cast::<IDXGISwapChain2>()?
-                    .SetMatrixTransform(&transform)?;
-                o.size.right = width as i32;
-                o.size.bottom = height as i32;
-                o.video.SetContent(&chain)?;
-                self.composition.Commit()?;
-                o.chain = Some(chain);
+            let Some(movie) = &mut stream.movie else {
+                continue;
+            };
+            if !playing {
+                if !movie.paused {
+                    movie.engine.Pause()?;
+                    movie.paused = true;
+                }
+                continue;
             }
-            let chain = o.chain.as_ref().ok_or_else(|| Error::from(E_FAIL))?;
-            let texture: ID3D11Texture2D = chain.GetBuffer(0)?;
-            let source = crop(w, h, o.extent.0, o.extent.1);
+            if movie.paused {
+                movie.engine.Play()?;
+                movie.paused = false;
+                movie.started = Instant::now();
+            }
+            if !movie.next()? {
+                continue;
+            }
+            let (mut w, mut h) = (0, 0);
             movie
                 .engine
-                .TransferVideoFrame(&texture, Some(&source), &o.size, None)?;
-            chain.Present(0, DXGI_PRESENT(0)).ok()?;
-            o.frames += 1;
+                .GetNativeVideoSize(Some(&mut w), Some(&mut h))?;
+            if w == 0 || h == 0 {
+                return Err(E_FAIL.into());
+            }
+            for o in self.outputs.values_mut().filter(|o| active(o)) {
+                if o.chain.is_none() {
+                    let (dw, dh) = o.extent;
+                    // Upscale in the compositor rather than allocating oversized video buffers.
+                    let factor = (w as f32 / dw as f32).min(h as f32 / dh as f32).min(1.);
+                    let width = (dw as f32 * factor).round().max(1.) as u32;
+                    let height = (dh as f32 * factor).round().max(1.) as u32;
+                    let desc = DXGI_SWAP_CHAIN_DESC1 {
+                        Width: width,
+                        Height: height,
+                        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                        SampleDesc: DXGI_SAMPLE_DESC {
+                            Count: 1,
+                            Quality: 0,
+                        },
+                        BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                        BufferCount: 2,
+                        SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+                        Scaling: DXGI_SCALING_STRETCH,
+                        AlphaMode: DXGI_ALPHA_MODE_IGNORE,
+                        ..Default::default()
+                    };
+                    let chain =
+                        self.factory
+                            .CreateSwapChainForComposition(&self.device, &desc, None)?;
+                    let transform = DXGI_MATRIX_3X2_F {
+                        _11: dw as f32 / width as f32,
+                        _22: dh as f32 / height as f32,
+                        ..Default::default()
+                    };
+                    chain
+                        .cast::<IDXGISwapChain2>()?
+                        .SetMatrixTransform(&transform)?;
+                    o.size.right = width as i32;
+                    o.size.bottom = height as i32;
+                    o.video.SetContent(&chain)?;
+                    self.composition.Commit()?;
+                    o.chain = Some(chain);
+                }
+                let chain = o.chain.as_ref().ok_or_else(|| Error::from(E_FAIL))?;
+                let texture: ID3D11Texture2D = chain.GetBuffer(0)?;
+                let source = crop(w, h, o.extent.0, o.extent.1);
+                movie
+                    .engine
+                    .TransferVideoFrame(&texture, Some(&source), &o.size, None)?;
+                chain.Present(0, DXGI_PRESENT(0)).ok()?;
+                o.frames += 1;
+            }
         }
         Ok(())
     }
@@ -311,16 +316,15 @@ fn with_renderer(f: impl FnOnce(&mut Renderer) -> Result<()>) -> i32 {
     })
 }
 
-// The visual is borrowed until detach. The caller takes its own COM reference.
 #[no_mangle]
-pub extern "C" fn aura_attach(id: usize, w: u32, h: u32) -> *mut c_void {
+pub extern "C" fn aura_attach(id: usize, w: u32, h: u32) -> i32 {
     RENDERER.with(|cell| unsafe {
         let Ok(mut slot) = cell.try_borrow_mut() else {
-            return std::ptr::null_mut();
+            return 0;
         };
         if slot.is_none() {
             if MFStartup(MF_VERSION, MFSTARTUP_FULL).is_err() {
-                return std::ptr::null_mut();
+                return 0;
             }
             *slot = Renderer::create().ok();
             if slot.is_none() {
@@ -332,10 +336,7 @@ pub extern "C" fn aura_attach(id: usize, w: u32, h: u32) -> *mut c_void {
             .unwrap_or_default()
     })
 }
-#[no_mangle]
-pub extern "C" fn aura_commit() -> i32 {
-    with_renderer(|r| unsafe { r.composition.Commit() })
-}
+
 /// # Safety
 /// url must point to a valid nul-terminated UTF-16 local file URL. The host
 /// groups matching sources and unbinds the last output before changing files.
@@ -349,12 +350,9 @@ pub unsafe extern "C" fn aura_bind(id: usize, url: *const u16) -> i32 {
         if url.is_null() {
             return Err(E_INVALIDARG.into());
         }
-        let uri = BSTR::from_wide(PCWSTR(url).as_wide())?;
-        if r.url.as_ref().is_some_and(|existing| existing != &uri) {
-            return Err(E_INVALIDARG.into());
-        }
-        r.url = Some(uri);
-        o.bound = true;
+        let uri = PCWSTR(url).to_string()?;
+        r.streams.entry(uri.clone()).or_default();
+        o.source = Some(uri);
         o.frames = 0;
         Ok(())
     })
@@ -372,9 +370,15 @@ pub extern "C" fn aura_awake(id: usize, on: i32) -> i32 {
 #[no_mangle]
 pub extern "C" fn aura_trim() -> i32 {
     with_renderer(|r| unsafe {
-        if !r.outputs.values().any(|o| o.bound && o.awake) {
-            if let Some(movie) = r.movie.take() {
-                r.position = movie.engine.GetCurrentTime();
+        for (key, stream) in &mut r.streams {
+            if r.outputs
+                .values()
+                .any(|o| o.awake && o.source.as_ref() == Some(key))
+            {
+                continue;
+            }
+            if let Some(movie) = stream.movie.take() {
+                stream.position = movie.engine.GetCurrentTime();
             }
         }
         Ok(())
@@ -403,16 +407,15 @@ pub extern "C" fn aura_release(id: usize, detach: i32) {
         if detach != 0 {
             r.outputs.remove(&id);
         } else if let Some(o) = r.outputs.get_mut(&id) {
-            o.bound = false;
+            o.source = None;
+            let _ = o.overlay.RemoveAllVisuals();
+            o.badges.clear();
             let _ = o.video.SetContent(None::<&windows_core::IUnknown>);
             let _ = r.composition.Commit();
             o.chain = None;
         }
-        if !r.outputs.values().any(|o| o.bound) {
-            r.movie = None;
-            r.url = None;
-            r.position = 0.;
-        }
+        r.streams
+            .retain(|key, _| r.outputs.values().any(|o| o.source.as_ref() == Some(key)));
         if r.outputs.is_empty() {
             *slot = None;
             let _ = MFShutdown();

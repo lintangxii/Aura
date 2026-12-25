@@ -60,7 +60,7 @@ partial class Aura {
     void PerformanceSettings(string msg){
         smartIdle=msg.Contains(" idle");saveMemory=msg.Contains(" memory");hideDock=msg.Contains(" hide");
         Budget(view,previewSleeping||!previewVisible);
-        foreach(var a in surfaces.Values)if(!a.loading)Budget(a.Core,!a.Awake);
+        foreach(var a in surfaces.Values)if(!a.loading&&a.live!=null)Budget(a.Core,!a.Awake);
         CheckForeground();
     }
 }

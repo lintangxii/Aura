@@ -26,7 +26,7 @@ try {
             $p=Start-Process .\Aura.exe -ArgumentList '--check --startup --rust-video --native-test' -WindowStyle Hidden -PassThru
             if (!$p.WaitForExit(90000)) { Stop-Process -InputObject $p;throw 'Native test timed out.' }
             $log="$env:TEMP\AuraTestView\native.log"
-            if ($p.ExitCode -or !(Test-Path $log) -or !(Select-String -Quiet '^PASS overlay' $log)) {
+            if ($p.ExitCode -or !(Test-Path $log) -or !(Select-String -Quiet '^PASS native widgets' $log)) {
                 Get-Content "$env:TEMP\AuraTestView\error.txt" -ErrorAction SilentlyContinue
                 throw "Native test failed. Logs in $env:TEMP\AuraTestView"
             }
