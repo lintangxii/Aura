@@ -4,11 +4,11 @@ Windows automatically uses the [Rust renderer](native/README.md) for supported v
 
 A Three.js wallpaper studio for Windows and KDE Plasma 6. Customize the built-in animated fox and Pip avatar, bring your own media, or animate a model on a timeline.
 
-## Windows 0.4.5
+## Windows 0.4.6
 
-Download [Aura Setup](https://github.com/lintangxii/Aura/releases/download/v0.4.5/Aura-0.4.5-Setup.exe) for a per-user installation with a Start menu shortcut, or extract the [Windows ZIP](https://github.com/lintangxii/Aura/releases/download/v0.4.5/Aura-0.4.5-Windows.zip). Exit Aura before installing. Uninstall through Windows Settings → Apps → Installed apps. The uninstaller leaves your profile and library intact.
+Download [Aura Setup](https://github.com/lintangxii/Aura/releases/download/v0.4.6/Aura-0.4.6-Setup.exe) for a per-user installation with a Start menu shortcut, or extract the [Windows ZIP](https://github.com/lintangxii/Aura/releases/download/v0.4.6/Aura-0.4.6-Windows.zip). Exit Aura before installing. Uninstall through Windows Settings → Apps → Installed apps. The uninstaller leaves your profile and library intact.
 
-Settings → Desktop → Check startup shows the registered launcher. Windows can separately disable startup apps. Automatic updates are opt-in. Interrupted downloads retry at the next automatic check or launch. The 0.4.5 launcher checks staged files before use and can download a damaged update again. To replace an older launcher, install Setup or extract the full ZIP.
+Settings → Desktop → Check startup shows the registered launcher. Windows can separately disable startup apps. Automatic updates are opt-in. Interrupted downloads retry at the next automatic check or launch. The launcher checks staged files before use and can download a damaged update again. To replace an older launcher, install Setup or extract the full ZIP.
 
 ## Windows startup (0.4.4)
 
@@ -71,7 +71,7 @@ From a clean Windows checkout with PowerShell 7 and Node installed, run
 The script packages the Git index, verifies the pinned Inno Setup compiler package or accepts
 `-Compiler <path-to-ISCC.exe>`, runs app tests, and compares installed files before uninstalling.
 Omit `-TestInstall` to skip installation. The verified build directory contains the ZIP,
-Setup and SHA256SUMS.txt. Publish these files together with a stable tag such as `v0.4.5`.
+Setup and SHA256SUMS.txt. Publish these files together with a stable tag such as `v0.4.6`.
 Only the versioned Windows ZIP is used by the updater. Verify its GitHub digest against SHA256SUMS.txt.
 
 ## Source
